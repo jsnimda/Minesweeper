@@ -42,14 +42,14 @@ def _load_model(state, device):
     return model.to(select_device(device)).eval(), ComparisonConfig(**state["config"])
 
 
-def evaluate_comparison_run(run_dir, split="test", checkpoint="best", device="auto", *, dataset_root=None):
+def evaluate_comparison_run(run_dir, split="test", checkpoint="best", device="auto", *, dataset_root=None, progress=False):
     """Validate the original or relocated dataset against the train/val inventory.
 
     Test files undergo dataset validation but have no historical checkpoint fingerprint.
     """
     state = _read_run(run_dir, checkpoint, read_comparison_checkpoint)
     return _evaluate_run(state, ComparisonConfig(**state["config"]), split, device, dataset_root,
-                         _load_model, make_comparison_loader, evaluate_comparison)
+                         _load_model, make_comparison_loader, evaluate_comparison, progress=progress)
 
 
 def run_comparison_experiment(config, *, resume=False, progress=None):

@@ -48,9 +48,9 @@ def train(config, *, resume=False, progress=None):
     return runner(config, resume=resume, progress=progress)
 
 
-def evaluate(family, run_dir, split="test", checkpoint="best", device="auto", *, dataset_root=None):
+def evaluate(family, run_dir, split="test", checkpoint="best", device="auto", *, dataset_root=None, progress=False):
     runner = comparison_runs.evaluate_comparison_run if family == "comparison" else content_runs.evaluate_content_run
-    return runner(run_dir, split, checkpoint, device, dataset_root=dataset_root)
+    return runner(run_dir, split, checkpoint, device, dataset_root=dataset_root, progress=progress)
 
 
 def add_commands(commands):
@@ -101,11 +101,12 @@ def add_commands(commands):
                 parser.add_argument("--no-train-shuffle", dest="train_shuffle", action="store_false", default=None)
 
 
-def _progress(record):
+def print_progress(record):
     validation = record["validation"]
     metrics = validation.get("primary", validation)
-    print(f"epoch {record['epoch']} lr={record['learning_rate']:.6g} train_loss={record['train']['loss']:.6g} "
-          f"val_loss={metrics['loss']:.6g} val_accuracy={metrics['accuracy']:.2%}", flush=True)
+    print(f"epoch {record['epoch']}/{record['total_epochs']} lr={record['learning_rate']:.6g} train_loss={record['train']['loss']:.6g} "
+          f"val_loss={metrics['loss']:.6g} val_accuracy={metrics['accuracy']:.2%} "
+          f"updates={record['train']['updates']} duration={record['duration']:.1f}s", flush=True)
 
 
 def dispatch(args):
@@ -115,7 +116,7 @@ def dispatch(args):
         config = configure(args.family, **options)
         print(f"{config.architecture} run={config.run_dir} epochs={config.epochs} "
               f"device={config.device} resume={args.resume}", flush=True)
-        result = train(config, resume=args.resume, progress=_progress)
+        result = train(config, resume=args.resume, progress=print_progress)
         print(f"last epoch={result['completed_epochs']} best epoch={result['best_epoch']} "
               f"best validation loss={result['best_loss']:.6g}")
     elif args.action == "inspect":
@@ -124,4 +125,4 @@ def dispatch(args):
         saved = inspect(args.family, args.run_dir, args.checkpoint)
         print(f"{saved['architecture']} run={args.run_dir} checkpoint={args.checkpoint} "
               f"epoch={saved['completed_epochs']} split={args.split}", flush=True)
-        print(json.dumps(evaluate(args.family, **options), indent=2))
+        print(json.dumps(evaluate(args.family, progress=True, **options), indent=2))

@@ -10,6 +10,7 @@ from .config import _validate_splits, _validate_training_limits, _validate_train
 from .data import TorchBoardDataset, make_board_loader
 from .data.sampler import DEFAULT_CELL_BUDGET, DEFAULT_SEED
 from .labels import CONTENT_CLASSES, VISIBLE_CLASSES
+from ._progress import batches, resolution
 from .training import _check_gradients
 
 ARCHITECTURE = "adaptive-content-net-v1"
@@ -94,7 +95,7 @@ def _metrics(confusion, states):
                 macro=macro, confusion_matrix=confusion.tolist(), canonical=canonical)
 
 
-def _epoch(model, loader, optimizer=None):
+def _epoch(model, loader, optimizer=None, description=None):
     training = optimizer is not None
     model.train(training)
     device = next(model.parameters()).device
@@ -102,13 +103,15 @@ def _epoch(model, loader, optimizer=None):
     confusion = torch.zeros(count, count, dtype=torch.long)
     states = torch.zeros(len(VISIBLE_CLASSES), 2, dtype=torch.long)
     loss_sum = excluded = updates = cells = 0
-    with torch.set_grad_enabled(training):
+    with torch.set_grad_enabled(training), batches(loader, description, "cells") as update:
         for batch in loader:
             valid = batch.extraction_valid
             targets = batch.content[valid].to(device)
             size = targets.numel()
             excluded += valid.numel() - size
             if not size:
+                if update:
+                    update(resolution(batch.images), cells, loss_sum, int(confusion.trace()))
                 continue
             if training:
                 optimizer.zero_grad(set_to_none=True)
@@ -130,20 +133,22 @@ def _epoch(model, loader, optimizer=None):
             visible = batch.visible[valid]
             states[:, 0] += torch.bincount(visible, minlength=len(VISIBLE_CLASSES))
             states[:, 1] += torch.bincount(visible[truth == predicted], minlength=len(VISIBLE_CLASSES))
+            if update:
+                update(resolution(batch.images), cells, loss_sum, int(confusion.trace()))
     if not cells:
         raise ValueError(f"No supervised content cells in split ({excluded} excluded)")
     return dict(loss=loss_sum / cells, cells=cells, excluded=excluded, updates=updates,
                 **_metrics(confusion, states))
 
 
-def train_content_epoch(model, loader, optimizer, config, epoch):
+def train_content_epoch(model, loader, optimizer, config, epoch, *, description=None):
     """Train a one-based epoch using the board sampler's zero-based order."""
     if type(epoch) is not int or epoch < 1:
         raise ValueError("Expected a positive epoch")
     loader.batch_sampler.set_epoch(epoch - 1)
-    return _epoch(model, loader, optimizer)
+    return _epoch(model, loader, optimizer, description)
 
 
-def evaluate_content(model, loader, config):
+def evaluate_content(model, loader, config, *, description=None):
     loader.batch_sampler.set_epoch(0)
-    return _epoch(model, loader)
+    return _epoch(model, loader, description=description)

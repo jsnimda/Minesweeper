@@ -15,6 +15,7 @@ from .data.comparison import (
 )
 from .data.sampler import DEFAULT_SEED
 from .models import BoardConditionedComparison, DirectRGBComparison, SharedSpatialComparison
+from ._progress import batches, resolution
 from .training import _check_gradients
 
 ARCHITECTURES = {
@@ -134,7 +135,11 @@ def _require_pairs(stats, split):
         raise ValueError(f"No supervised pairs in {split} split")
 
 
-def train_comparison_epoch(model, loader, optimizer, config, epoch):
+def _resolution(batch):
+    return "/".join(sorted({resolution(sample.board.images) for sample in batch})) or "n/a"
+
+
+def train_comparison_epoch(model, loader, optimizer, config, epoch, *, description=None):
     """Consume one complete iterator before advancing the shared epoch again."""
     loader.dataset.set_epoch(epoch)
     model.train()
@@ -142,33 +147,43 @@ def train_comparison_epoch(model, loader, optimizer, config, epoch):
     stats = SamplingDiagnostics()
     total_loss = 0.0
     updates = empty_batches = present = absent = 0
-    for batch in loader:
-        losses = []
-        for sample in batch:
-            stats.update(sample)
-            if not len(sample.targets):
+    total_correct = 0
+    with batches(loader, description, "pairs") as update:
+        for batch in loader:
+            losses = []
+            correct = []
+            for sample in batch:
+                stats.update(sample)
+                if not len(sample.targets):
+                    continue
+                context = False
+                if isinstance(model, BoardConditionedComparison):
+                    context = torch.rand(()).item() >= config.context_dropout
+                    present += int(context)
+                    absent += int(not context)
+                logits = _forward(model, sample, device, context)
+                targets = sample.targets.to(device=device, dtype=torch.float32)
+                losses.append(binary_cross_entropy_with_logits(logits, targets, reduction="sum"))
+                if update:
+                    correct.append(((logits.detach().sigmoid() >= config.threshold) == targets).sum())
+            if not losses:
+                empty_batches += 1
+                if update:
+                    update(_resolution(batch), stats.actual, total_loss, total_correct)
                 continue
-            context = False
-            if isinstance(model, BoardConditionedComparison):
-                context = torch.rand(()).item() >= config.context_dropout
-                present += int(context)
-                absent += int(not context)
-            logits = _forward(model, sample, device, context)
-            targets = sample.targets.to(device=device, dtype=torch.float32)
-            losses.append(binary_cross_entropy_with_logits(logits, targets, reduction="sum"))
-        if not losses:
-            empty_batches += 1
-            continue
-        count = sum(len(sample.targets) for sample in batch)
-        loss = torch.stack(losses).sum()
-        if not torch.isfinite(loss):
-            raise FloatingPointError("Nonfinite comparison loss")
-        optimizer.zero_grad(set_to_none=True)
-        (loss / count).backward()
-        _check_gradients(model)
-        optimizer.step()
-        updates += 1
-        total_loss += loss.item()
+            count = sum(len(sample.targets) for sample in batch)
+            loss = torch.stack(losses).sum()
+            if not torch.isfinite(loss):
+                raise FloatingPointError("Nonfinite comparison loss")
+            optimizer.zero_grad(set_to_none=True)
+            (loss / count).backward()
+            _check_gradients(model)
+            optimizer.step()
+            updates += 1
+            total_loss += loss.item()
+            if update:
+                total_correct += torch.stack(correct).sum().item()
+                update(_resolution(batch), stats.actual, total_loss, total_correct)
     _require_pairs(stats, "training")
     return dict(loss=total_loss / stats.actual, sampling=_sampling(stats), updates=updates,
                 empty_batches=empty_batches, context_present=present, context_absent=absent)
@@ -233,7 +248,7 @@ class _Metrics:
 
 
 @torch.no_grad()
-def evaluate_comparison(model, loader, config):
+def evaluate_comparison(model, loader, config, *, description=None):
     """Use epoch zero and reverse up to four sampled pairs per supervised board."""
     loader.dataset.set_epoch(0)
     model.eval()
@@ -241,17 +256,23 @@ def evaluate_comparison(model, loader, config):
     stats = SamplingDiagnostics()
     primary = _Metrics()
     fallback = _Metrics() if isinstance(model, BoardConditionedComparison) else None
-    for batch in loader:
-        for sample in batch:
-            stats.update(sample)
-            n = len(sample.targets)
-            if not n:
-                continue
-            logits = _forward(model, sample, device, fallback is not None, min(n, 4))
-            primary.add(sample, logits.cpu(), config.threshold)
-            if fallback is not None:
-                logits = _forward(model, sample, device, False, min(n, 4))
-                fallback.add(sample, logits.cpu(), config.threshold)
+    if description and fallback is not None:
+        description += " (context)"
+    with batches(loader, description, "pairs") as update:
+        for batch in loader:
+            for sample in batch:
+                stats.update(sample)
+                n = len(sample.targets)
+                if not n:
+                    continue
+                logits = _forward(model, sample, device, fallback is not None, min(n, 4))
+                primary.add(sample, logits.cpu(), config.threshold)
+                if fallback is not None:
+                    logits = _forward(model, sample, device, False, min(n, 4))
+                    fallback.add(sample, logits.cpu(), config.threshold)
+            if update:
+                correct = primary.confusion[0] + primary.confusion[3]
+                update(_resolution(batch), stats.actual, primary.loss, correct, fallback)
     _require_pairs(stats, "evaluation")
     return dict(sampling=_sampling(stats), primary=primary.summary(stats),
                 context_free=fallback.summary(stats) if fallback is not None else None)

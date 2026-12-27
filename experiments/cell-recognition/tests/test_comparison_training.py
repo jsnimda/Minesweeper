@@ -267,3 +267,29 @@ def test_noop_resume_and_recovery(saved_run, tmp_path):
     run_comparison_experiment(extended, resume=True)
     with pytest.raises(ValueError, match="epoch count"):
         run_comparison_experiment(saved_run, resume=True)
+
+
+@pytest.mark.parametrize("architecture", ARCHITECTURES)
+def test_pair_progress(architecture, monkeypatch, capsys):
+    from cell_recognition import _progress
+
+    monkeypatch.setattr(_progress, "perf_counter", iter(range(10)).__next__)
+    data = loader([[10], [11], [0, 9], [0, 1, 9, 10]])
+    second = data.dataset.boards[-1]
+    data.dataset.boards[-1] = replace(second, images=torch.rand(4, 3, 16, 16))
+    model = ARCHITECTURES[architecture]()
+    optimizer = torch.optim.SGD(model.parameters(), lr=0)
+    options = config(threshold=0, context_dropout=0)
+    result = train_comparison_epoch(model, data, optimizer, options, 1, description="train")
+    output = capsys.readouterr().err
+    assert "2/2" in output and "12×12/16×16" in output
+    assert "pairs_per_s=2.0" in output
+    assert f"objective={result['loss']:.4f}" in output
+    assert f"accuracy={result['sampling']['positive'] / 4:.2%}" in output
+    metrics = evaluate_comparison(model, data, options, description="validation")
+    output = capsys.readouterr().err
+    assert "2/2" in output and "pairs_per_s=2.0" in output
+    assert f"accuracy={metrics['primary']['accuracy']:.2%}" in output
+    assert f"objective={metrics['primary']['loss']:.4f}" in output
+    if metrics["context_free"]:
+        assert f"context_free_objective={metrics['context_free']['loss']:.4f}" in output

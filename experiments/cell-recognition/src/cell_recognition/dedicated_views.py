@@ -212,7 +212,7 @@ def _report(family, result):
 @torch.no_grad()
 def evaluate(family, run_dir, split="test", checkpoint="best", device="auto", *, dataset_root=None,
              limit=8, seed=42):
-    result = dedicated.evaluate(family, run_dir, split, checkpoint, device, dataset_root=dataset_root)
+    result = dedicated.evaluate(family, run_dir, split, checkpoint, device, dataset_root=dataset_root, progress=True)
     comparison = family == "comparison"
     load = comparison_runs.load_comparison_model if comparison else content_runs.load_content_model
     model, config = load(run_dir, checkpoint, device)

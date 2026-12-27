@@ -40,12 +40,12 @@ def load_content_model(run_dir, checkpoint="best", device="auto"):
     return _load_model(_read_run(run_dir, checkpoint, read_content_checkpoint), device)
 
 
-def evaluate_content_run(run_dir, split="test", checkpoint="best", device="auto", *, dataset_root=None):
+def evaluate_content_run(run_dir, split="test", checkpoint="best", device="auto", *, dataset_root=None, progress=False):
     """Check train/val inventory and validate dataset images before evaluation."""
     state = _read_run(run_dir, checkpoint, read_content_checkpoint)
     config = ContentConfig(**state["config"], _resolve_paths=False)
     return _evaluate_run(state, config, split, device, dataset_root, _load_model,
-                         make_content_loader, evaluate_content)
+                         make_content_loader, evaluate_content, progress=progress)
 
 
 def run_content_experiment(config, *, resume=False, progress=None):

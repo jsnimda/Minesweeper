@@ -4,6 +4,7 @@ from dataclasses import asdict
 import json
 from pathlib import Path
 from pickle import UnpicklingError
+from time import perf_counter
 from uuid import uuid4
 
 import torch
@@ -31,7 +32,7 @@ def _inspection(state):
     )}
 
 
-def _evaluate_run(state, config, split, device, dataset_root, load_model, make_loader, evaluate):
+def _evaluate_run(state, config, split, device, dataset_root, load_model, make_loader, evaluate, *, progress=False):
     if split not in (config.validation_split, config.test_split):
         raise ValueError("Expected a validation or test split")
     root = Path(config.dataset_root if dataset_root is None else dataset_root).resolve()
@@ -44,7 +45,8 @@ def _evaluate_run(state, config, split, device, dataset_root, load_model, make_l
         raise ValueError(f"Evaluation dataset failed image validation: {report['errors']}")
     source = validation if split == config.validation_split else BoardDataset(root, split)
     model, _ = load_model(state, device)
-    result = evaluate(model, make_loader(source, config), config)
+    options = {"description": f"evaluation {split}"} if progress else {}
+    result = evaluate(model, make_loader(source, config), config, **options)
     if _dataset_identity(BoardDataset(root, config.train_split),
                          BoardDataset(root, config.validation_split)) != state["dataset"]:
         raise ValueError("Evaluation dataset identity changed during evaluation")
@@ -144,10 +146,15 @@ def _run_epochs(config, resume, format_id, reader, architectures, make_loader, t
 
         for epoch in range(state["completed_epochs"] + 1, config.epochs + 1):
             rate = optimizer.param_groups[0]["lr"]
-            training = train_epoch(model, train, optimizer, config, epoch)
-            evaluation = evaluate(model, val, config)
+            started = perf_counter()
+            suffix = f"epoch {epoch}/{config.epochs}"
+            options = {"description": f"train {suffix}"} if progress is not None else {}
+            training = train_epoch(model, train, optimizer, config, epoch, **options)
+            options = {"description": f"validation {suffix}"} if progress is not None else {}
+            evaluation = evaluate(model, val, config, **options)
             if scheduler is not None:
                 scheduler.step()
+            duration = perf_counter() - started
             state["history"].append(dict(epoch=epoch, learning_rate=rate, train=training,
                                          validation=evaluation))
             state.update(
@@ -162,5 +169,5 @@ def _run_epochs(config, resume, format_id, reader, architectures, make_loader, t
                 state.update(best_epoch=epoch, best_loss=loss, best_weights=state["model_state"])
             _save_epoch(path, state)
             if progress is not None:
-                progress(state["history"][-1])
+                progress(dict(state["history"][-1], total_epochs=config.epochs, duration=duration))
         return _inspection(_read_run(path, "last", reader))
