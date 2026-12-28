@@ -67,12 +67,6 @@ def test_effective_policy_preserves_custom_settings(objective, count):
         board_count_weights={
             2: 1,
         },
-        cell_size_distribution={
-            "custom": {
-                "weight": 1,
-                "range": (19, 25),
-            },
-        },
     )
     policy = replace(
         base,
@@ -88,7 +82,6 @@ def test_effective_policy_preserves_custom_settings(objective, count):
     expected = deepcopy(before)
     expected["board"]["board_count_weights"] = [[count, 1]]
     assert effective.to_dict() == expected
-    assert effective.board.cell_size_distribution["custom"]["range"] == (19, 25)
     assert effective.game_ui.game_zoom_weights[1.25] == 1
     assert config.policy.to_dict() == before
 

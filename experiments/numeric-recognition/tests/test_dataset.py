@@ -234,6 +234,7 @@ def test_sample_retry_keeps_objective(monkeypatch, style, component, render_mode
         else:
             assert 'numeric_component' not in appearance
         return image, meta
+    module.glyph_diagnostics = lambda *args: {"minimum_met": True}
     module.render_game_region = render
     monkeypatch.setitem(sys.modules, module.__name__, module)
     monkeypatch.setattr(generator, '_fit', lambda appearance, game, *a, **kw: layout(game))
@@ -429,3 +430,15 @@ def test_gap_uses_rounded_capture_width(monkeypatch, gap):
         return {'minimum_met': True}
     monkeypatch.setattr(generator, 'measure_layout', measure)
     generator._correct_legibility(appearance, None, 'timer', '11', layout, .5, config)
+
+
+@pytest.mark.parametrize("target,expected", [(1., 10), (100., 24)])
+def test_numeric_fit_limits_native_body_after_zoom(monkeypatch, target, expected):
+    from numeric_recognition.dataset import generator
+    from synthetic_scenes.minesweeper.geometry import effective_cell_size
+
+    appearance = {"cell_size": 16, "zoom": 1.}
+    game = {"board": np.zeros((70, 10))}
+    monkeypatch.setattr(generator, "_layout", lambda *args: {"size": (100, 100), "timer": (0, 0, 20, 10)})
+    generator._fit(appearance, game, "timer", target, 1., {"max_dimension": 200, "max_pixels": 40000})
+    assert effective_cell_size(appearance["cell_size"], appearance["zoom"]) == expected

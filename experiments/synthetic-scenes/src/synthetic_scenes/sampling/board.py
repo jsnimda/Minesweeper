@@ -75,20 +75,40 @@ def sample_mine_count(rng, *, rows, columns, branch, policy: BoardPolicy):
     return max(1, min(area - 1, round(area * rng.uniform(*policy.mine_density_range))))
 
 
-def sample_cell_size(rng, *, policy: BoardPolicy, rows=None, columns=None):
-    conditional = policy.cell_size_weights_by_longest_dimension
-    if conditional is None:
-        weights = {name: item["weight"] for name, item in policy.cell_size_distribution.items()}
-    else:
-        if any(type(n) is not int or n < 1 for n in (rows, columns)):
-            raise ValueError("Board dimensions are required for conditional cell sizes")
-        longest = max(rows, columns)
-        weights = next((band["weights"] for band in conditional
-                        if band["range"][0] <= longest <= band["range"][1]), None)
-        if weights is None:
-            raise ValueError("Board dimensions outside conditional cell size ranges")
-    category = choose(rng, weights)
-    return {"cell_size_category": category, "cell_size": rng.randint(*policy.cell_size_distribution[category]["range"])}
+def resolution_cap(rows, columns):
+    if any(type(n) is not int or n < 1 for n in (rows, columns)):
+        raise ValueError("Expected positive board dimensions")
+    longest = max(rows, columns)
+    return next((cap for limit, cap in defaults.RESOLUTION_CAPS if longest <= limit),
+                defaults.RESOLUTION_CAPS[-1][1])
+
+
+def resolution_bands(minimum, cap):
+    return [(lo, hi) for lo, hi in defaults.RESOLUTION_BANDS if lo >= minimum and hi <= cap]
+
+
+def sample_native_size(rng, cap, *, lower=None, upper=None):
+    """Filter integer bands before drawing, including any zoom feasibility limits."""
+    lower = defaults.MIN_NATIVE_SIZE if lower is None else lower
+    upper = cap if upper is None else upper
+    eligible = []
+    for lo, hi in resolution_bands(defaults.MIN_NATIVE_SIZE, cap):
+        first = max(lo, lower)
+        last = min(hi if hi == cap else hi - 1, upper)
+        if first <= last:
+            eligible.append((first, last))
+    return rng.randint(*rng.choice(eligible))
+
+
+def sample_cell_size(rng, *, policy: BoardPolicy, rows, columns):
+    return {"cell_size": sample_native_size(rng, resolution_cap(rows, columns))}
+
+
+def sample_target_pitch(rng, *, policy, rows, columns):
+    if not policy.board.target_pitch:
+        return None
+    minimum = defaults.MIN_TARGET_PITCH[policy.legibility.glyph_mode]
+    return rng.uniform(*rng.choice(resolution_bands(minimum, resolution_cap(rows, columns))))
 
 
 def sample_board(rng, *, board_count, policy: BoardPolicy, min_dimension=None, max_dimension=None):

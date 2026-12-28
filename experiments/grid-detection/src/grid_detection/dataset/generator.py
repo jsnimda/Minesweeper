@@ -1,5 +1,6 @@
 """Deterministic, split-safe streaming YOLO dataset generation."""
 from collections import Counter
+from synthetic_scenes.sampling.constants.board import MIN_NATIVE_SIZE
 from copy import deepcopy
 from contextlib import nullcontext
 from synthetic_scenes.generation import (
@@ -154,7 +155,7 @@ def _generate_one(task, *, config=None, faces=None, assets=None):
             finally:
                 phases['rendering'] += perf_counter() - phase_started
         except SourceRejected as exc:
-            if exc.reason == 'effective_cell_size':
+            if exc.reason in ('effective_cell_size', 'native_legibility'):
                 request = prepared.get('request')
                 retries['effective_cell_size_retries'] += 1
                 last_error = exc
@@ -404,7 +405,7 @@ def _export(root, train, val, test, seed, workers, png_compression, *, png_encod
                   'display_scale_policy': 'conditional_by_resolution', 'themes': deepcopy(THEMES),
                   'procedural_wallpaper_subtype_weights': deepcopy(PROCEDURAL_SUBTYPE_WEIGHTS),
                   'capture_augmentation': sampling.policy.capture.to_dict(),
-                  'standalone_minimum_cell_size': min(g['range'][0] for g in sampling.policy.board.cell_size_distribution.values()),
+                  'standalone_minimum_cell_size': MIN_NATIVE_SIZE,
                   'negative_scene_policy': 'desktop game_count zero'},
               'provenance': provenance,
               'status': 'incomplete'}

@@ -12,12 +12,12 @@ from cell_recognition.data import (
 )
 from cell_recognition.data import native
 from cell_recognition.dataset import BoardDataset, loader
-from cell_recognition.dataset.pitch import capture_factor, lattice_edges, padded_size
+from synthetic_scenes.pitch_capture import lattice_edges, padded_size
 from cell_recognition.dataset.schema import validate_annotation
 from cell_recognition.models import AdaptiveSurfaceFiLMNet
 
 
-def _rewrite_resolution(root, sample_id, *, body, path, requested):
+def _rewrite_resolution(root, sample_id, *, body, requested):
     """Create a valid saved observation with a different native/capture pitch."""
     directory = root / 'train' / sample_id
     annotation_path = directory / 'annotation.json'
@@ -36,7 +36,7 @@ def _rewrite_resolution(root, sample_id, *, body, path, requested):
     native_size = tuple(n * pitch - gap for n in counts)
     rendering['native_size'] = list(native_size)
     padded = padded_size(native_size, gap)
-    factor = capture_factor(path, requested, pitch, padded)
+    factor = requested / pitch
     size = tuple(round(n * factor) for n in padded)
     scales = [actual / original for actual, original in zip(size, padded)]
     source['image_size'] = list(size)
@@ -45,11 +45,10 @@ def _rewrite_resolution(root, sample_id, *, body, path, requested):
     for key in ('requested_scene', 'fitted_scene', 'resolved_scene'):
         provenance[key]['windows'][0]['content']['appearance']['cell_size'] = body
     provenance['resolved_scene']['layout'][0].update(cell_size=body, content_size=list(native_size))
-    category = 'small' if body < 20 else 'normal' if body <= 32 else 'large'
-    provenance['sampling']['games'][0]['board'].update(cell_size=body, cell_size_category=category)
+    provenance['sampling']['games'][0]['board'].update(cell_size=body)
     provenance['sampling']['capture']['resize_factor'] = factor
     provenance['capture_transform'].update(resize_factor=factor, actual_scale=scales)
-    provenance['pitch_sampling'].update(path=path, requested_pitch=requested)
+    provenance['pitch_sampling'].update(requested_pitch=requested)
     provenance['final_pitch'] = [pitch * scale for scale in scales]
     validate_annotation(annotation, manifest=manifest)
     annotation_path.write_text(json.dumps(annotation))
@@ -105,15 +104,15 @@ def test_invalid_extraction_options(adapter, options, message, completed_dataset
         adapter(BoardDataset(completed_dataset[0], 'train'), **options)
 
 
-@pytest.mark.parametrize('body,path,requested,expected', [
-    (18, 'scaled', 8.2, 8),
-    (18, 'scaled', 13.68, 14),
-    (18, 'native', 20., 20),
-    (46, 'native', 48., 32),
+@pytest.mark.parametrize('body,requested,expected', [
+    (18, 8.2, 8),
+    (18, 13.68, 14),
+    (18, 20., 20),
+    (46, 48., 32),
 ])
-def test_adaptive_cpu_and_device_extraction_match_reference(completed_dataset, body, path, requested, expected):
+def test_adaptive_cpu_and_device_extraction_match_reference(completed_dataset, body, requested, expected):
     root = completed_dataset[0]
-    annotation = _rewrite_resolution(root, '000001', body=body, path=path, requested=requested)
+    annotation = _rewrite_resolution(root, '000001', body=body, requested=requested)
     source = BoardDataset(root, 'train')
     board = source[1]
     raw_before = board.image.copy()
@@ -165,7 +164,7 @@ def test_same_resolution_boards_collate_and_feed_adaptive_model(completed_datase
 ])
 def test_mixed_resolutions_remain_separate(completed_dataset, adapter, collate):
     root = completed_dataset[0]
-    _rewrite_resolution(root, '000001', body=18, path='scaled', requested=13.68)
+    _rewrite_resolution(root, '000001', body=18, requested=13.68)
     dataset = adapter(BoardDataset(root, 'train'), extraction_mode='adaptive')
     assert [dataset.resolution_at(i) for i in range(len(dataset))] == [(21, 21), (14, 14)]
     with pytest.raises(ValueError, match='same extraction resolution'):
@@ -190,7 +189,7 @@ def test_native_adaptive_loading_defers_extraction(completed_dataset, monkeypatc
 
 def test_adaptive_method_override_preserves_fractional_comparison(completed_dataset):
     root = completed_dataset[0]
-    _rewrite_resolution(root, '000001', body=18, path='scaled', requested=13.68)
+    _rewrite_resolution(root, '000001', body=18, requested=13.68)
     source = BoardDataset(root, 'train')
     board = source[1]
     reference = rgb_cells_to_tensor(board.extract(output_height=14, output_width=14).flatten().images)
@@ -213,7 +212,7 @@ def test_adaptive_loader_buckets_validated_boards(completed_dataset, monkeypatch
 
     root = completed_dataset[0]
     if mixed:
-        _rewrite_resolution(root, '000001', body=18, path='scaled', requested=13.68)
+        _rewrite_resolution(root, '000001', body=18, requested=13.68)
     source = BoardDataset(root, 'train')
     dataset = adapter(source, extraction_mode='adaptive')
     original = source.load_metadata

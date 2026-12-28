@@ -16,8 +16,7 @@ def test_default_policy_overrides_only_requested_settings():
     policy = default_sampling_policy()
     shared = SamplingPolicy()
     expected_board = shared.board.to_dict() | {"mine_density_range": (.2, .4), "use_standard_mine_counts": False}
-    expected_board["cell_size_distribution"]["small"]["range"] = (8, 19)
-    expected_board.pop("cell_size_weights_by_longest_dimension")
+    expected_board["target_pitch"] = True
     expected_board["min_effective_cell_size"] = None
     assert policy.board.to_dict() == expected_board
     expected_game = shared.gameplay.to_dict() | {
@@ -122,9 +121,16 @@ def test_shared_legibility_policy_default_and_roundtrip():
     config = GenerationConfig()
     assert config.sampling.legibility.probability == 1.
     assert preset('smoke').sampling.legibility.probability == 1.
-    off = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy(0.)))
-    assert off.to_dict()['sampling']['legibility'] == {'probability': 0.}
+    off = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy(0., "extended")))
+    assert off.to_dict()['sampling']['legibility'] == {'probability': 0., 'glyph_mode': 'extended'}
     assert 'enforce_symbol_legibility' not in off.to_dict()
     assert GenerationConfig.from_dict(off.to_dict()).to_dict() == off.to_dict()
     assert config_fingerprint(config) != config_fingerprint(off)
-    assert off.sample_policy(Random(3)).legibility == LegibilityPolicy(0.)
+    assert off.sample_policy(Random(3)).legibility == LegibilityPolicy(0., "extended")
+
+
+def test_generation_config_rejects_ordinary_resize_with_target_pitch():
+    data = GenerationConfig().to_dict()
+    data["sampling"]["capture"]["resize_probability"] = .5
+    with pytest.raises(ValueError, match="disabled ordinary resizing"):
+        GenerationConfig.from_dict(data)

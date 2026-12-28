@@ -7,11 +7,11 @@ from synthetic_scenes.sampling.desktop import sample_desktop
 from synthetic_scenes.sampling.game_ui import sample_game_zoom
 from synthetic_scenes.sampling.gameplay import sample_gameplay
 from synthetic_scenes.sampling.policy import SamplingPolicy
-from synthetic_scenes.sampling.legibility import sample_legibility
+from synthetic_scenes.sampling.legibility import sample_legibility, ensure_native_size
 
 
 def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, faces=None,
-                        min_dimension=None, max_dimension=None, numeric_controls=True):
+                        min_dimension=None, max_dimension=None, numeric_controls=True, display_scale=1.):
     """Return renderer content and separate sampling provenance."""
     board = sample_board(rng, board_count=board_count, policy=policy.board,
                          min_dimension=min_dimension, max_dimension=max_dimension)
@@ -40,7 +40,7 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
         numeric_metadata["numeric_appearance_mode"] = "mixed" if numeric is not None else "default"
     if "question_mark_limit" in gameplay:
         content["question_mark_limit"] = gameplay["question_mark_limit"]
-    return {
+    result = {
         "content": content,
         "metadata": {
             **numeric_metadata,
@@ -52,6 +52,9 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
         },
     }
 
+    ensure_native_size(content, result["metadata"], rng=rng, display_scale=display_scale)
+    return result
+
 
 def sample_scene(rng, *, mode, policy: SamplingPolicy, split, faces=None, min_dimension=None,
                  max_dimension=None, extent=False):
@@ -62,6 +65,8 @@ def sample_scene(rng, *, mode, policy: SamplingPolicy, split, faces=None, min_di
         raise ValueError("Unknown split")
     if type(extent) is not bool:
         raise ValueError("extent must be a boolean")
+    if policy.board.target_pitch and (mode != "grid" or extent):
+        raise ValueError("Target pitch requires a standalone grid")
     if extent:
         policy.capture.validate_extent()
     scene = {
@@ -81,7 +86,8 @@ def sample_scene(rng, *, mode, policy: SamplingPolicy, split, faces=None, min_di
         count = 1
     for _ in range(count):
         game = sample_game_content(rng, policy=policy, board_count=count, split=split, faces=faces,
-                                   min_dimension=min_dimension, max_dimension=max_dimension, numeric_controls=mode != "grid")
+                                   min_dimension=min_dimension, max_dimension=max_dimension, numeric_controls=mode != "grid",
+                                   display_scale=scene.get("screen", {}).get("scale", 1.))
         scene["windows"].append({"type": "minesweeper", "content": game["content"]})
         metadata["games"].append(game["metadata"])
     if mode == "desktop":

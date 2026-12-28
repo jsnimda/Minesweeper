@@ -123,8 +123,6 @@ def test_shared_policy_defaults_and_board_count_invariant():
     assert policy.to_dict() == before
     assert positive.board.board_count_weights == dict([(1, 1)])
     assert negative.board.board_count_weights == dict([(0, 1)])
-    assert positive.board.cell_size_distribution["uniform"]["range"] == (12, 64)
-    assert positive.board.cell_size_weights_by_longest_dimension is None
     assert positive.game_ui.game_zoom_weights == dict([(1.0, 1)])
     assert positive.capture.resize_probability == 0.0
     assert positive.capture.upsampling_weights == shared.capture.upsampling_weights
@@ -186,7 +184,6 @@ def test_custom_shared_distributions_round_trip_and_affect_fingerprint():
     sampling = GeometrySamplingConfig(policy=custom)
     restored = GeometrySamplingConfig.from_dict(json.loads(json.dumps(sampling.to_dict())))
     assert json.loads(json.dumps(restored.policy.to_dict())) == json.loads(json.dumps(sampling.policy.to_dict()))
-    assert restored.policy.board.cell_size_weights_by_longest_dimension is not None
     for objective in ("positive", "negative"):
         effective = effective_source_policy(restored, objective)
         expected = deepcopy(restored.policy.to_dict())

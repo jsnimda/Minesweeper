@@ -21,7 +21,7 @@ class PreparedScene:
 
 
 def prepare_scene(specification, *, capture_parameters, minimum_cell_size, minimum_fit_size,
-                  native_budget, captured_budget=None, capture_enabled=True):
+                  native_budget, captured_budget=None, capture_enabled=True, sampling_metadata=None):
     """Fit a sampled scene and reject expected infeasibility before rendering pixels.
 
     The specification is fitted in place, matching the existing dataset workflows.
@@ -70,6 +70,16 @@ def prepare_scene(specification, *, capture_parameters, minimum_cell_size, minim
     if mode != 'desktop' and (not within_image_budget(native, native_budget) or
                               (captured_budget is not None and not within_image_budget(captured, captured_budget))):
         raise SourceRejected('Measured source exceeds the image budget', reason='source_budget')
+    if sampling_metadata is not None:
+        from .sampling.board import resolution_cap
+        from .sampling.legibility import validate_fitted_size
+
+        display = specification.get("screen", {}).get("scale", 1.)
+        for (index, game), sampled in zip(games, sampling_metadata["games"], strict=True):
+            appearance = game["appearance"]
+            logical = plan[index]["cell_size"] if plan is not None else appearance["cell_size"]
+            validate_fitted_size(appearance, logical, sampled.get("minimum_glyph_height"),
+                                 cap=resolution_cap(game["rows"], game["columns"]), display_scale=display)
     if not meets_minimum_effective_cell_size(specification, minimum_cell_size, window_plan=plan,
                                              native_size=native, resize_factor=factor):
         raise SourceRejected('Effective cell size is below the minimum', reason='effective_cell_size')

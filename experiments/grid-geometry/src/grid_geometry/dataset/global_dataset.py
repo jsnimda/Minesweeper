@@ -72,6 +72,7 @@ def _render_complete(rng, category, mode, config):
     from synthetic_scenes.augmentation import augment_scene
     from synthetic_scenes.preparation import prepare_scene, render_prepared
     from synthetic_scenes.sampling.scene import sample_scene
+    from synthetic_scenes.sampling.constants.board import MIN_NATIVE_SIZE
     from synthetic_scenes.sampling.legibility import apply_scene_legibility
     from synthetic_scenes.source_rejection import SourceRejected
     from .positive_preprocessing import rendered_geometry
@@ -92,9 +93,9 @@ def _render_complete(rng, category, mode, config):
     requested = deepcopy(scene)
     prepared = prepare_scene(
         scene,
-        capture_parameters=sampled["capture"],
+        capture_parameters=sampled["capture"], sampling_metadata=sampled["metadata"],
         minimum_cell_size=policy.board.min_effective_cell_size,
-        minimum_fit_size=12,
+        minimum_fit_size=MIN_NATIVE_SIZE,
         native_budget=config.sampling.standalone_image_budget,
     )
     apply_scene_legibility(scene, sampled["metadata"], (1., 1.))

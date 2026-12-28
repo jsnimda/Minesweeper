@@ -92,6 +92,9 @@ def test_prepared_sampling_preserves_seeded_scene_and_window_indices(monkeypatch
     from synthetic_scenes import render
     policy = SamplingPolicy(board=BoardPolicy(board_count_weights={2: 1}))
     config = DetectionSamplingConfig(policy=policy, scene_mode={'desktop': 1})
+    from synthetic_scenes.minesweeper.fonts import local_typeface_for
+    font_faces = {family: tuple(bold for bold in weights if local_typeface_for(family, bold))
+                  for family, weights in font_faces.items()}
     ordinary_metadata = {}
     ordinary = sampler.sample_scene(7, config=config, faces=font_faces, sampling_metadata=ordinary_metadata)
     prepared, metadata = {}, {}

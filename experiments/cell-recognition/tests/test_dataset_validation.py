@@ -354,11 +354,11 @@ def test_partial_annotation_scan_does_not_compare_unavailable_statistics(complet
 def _revision_one_statistics(stats):
     stats.pop("cell_distributions")
     stats.pop("realized_pitch_xy_px_rounded_6dp_cell_counts")
-    for key in ("pitch_path", "requested_pitch_bin", "fitted_pitch_bin", "pitch_bin",
+    for key in ("requested_pitch_bin", "fitted_pitch_bin", "pitch_bin",
                 "extraction_size", "generation_mode", "gameplay_state", "capture_resampling",
                 "color_mode", "colorfulness", "palette_relationship", "all_hidden"):
         stats["board_distributions"].pop(key, None)
-    for key in ("extraction_size", "pitch_path", "generation_mode", "gameplay_state"):
+    for key in ("extraction_size", "generation_mode", "gameplay_state"):
         stats["strata"].pop(key)
     for key in ("pitch_bin", "palette_relationship"):
         stats["strata"][key] = {}
@@ -375,7 +375,7 @@ def test_legacy_report_is_validated_and_enriched_without_rewriting(completed_dat
     before = path.read_bytes()
     result = validate_dataset(root, level="extraction")
     assert result["valid"] and result["generation_report"]["statistics_revision"] == 1
-    assert result["statistics"]["cell_distributions"]["pitch_path"] == {"scaled": 111}
+    assert result["statistics"]["cell_distributions"]["generation_mode"] == {"balanced": 111}
     assert path.read_bytes() == before
     saved["statistics"]["board_distributions"]["style"]["microsoft"] = 99
     _write(path, saved)
@@ -398,7 +398,7 @@ def test_new_statistics_are_checked_not_just_legacy_fields(completed_dataset):
     root = completed_dataset[0]
     path = root / "generation_report.json"
     saved = _read(path)
-    saved["statistics"]["cell_distributions"]["pitch_path"]["scaled"] = 2
+    saved["statistics"]["cell_distributions"]["generation_mode"]["balanced"] = 2
     _write(path, saved)
     result = validate_dataset(root, level="metadata")
     assert not result["valid"]

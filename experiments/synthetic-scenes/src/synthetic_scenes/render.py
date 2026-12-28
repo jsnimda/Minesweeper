@@ -10,7 +10,6 @@ from hashlib import sha256
 import importlib
 import json
 import random
-import sys
 
 from PIL import Image, ImageColor
 import skia
@@ -22,7 +21,7 @@ from .image_conversion import image_to_pillow, pillow_to_image
 from .desktop_rendering.screenshot import WindowLayer, _work_area, compose_screenshot
 from .minesweeper import defaults as minesweeper_defaults
 from .minesweeper.board import CellState, generate_game, get_visible_cells
-from .minesweeper.geometry import displayed_elapsed, measure_grid, measure_game_region
+from .minesweeper.geometry import drawing_scale as _drawing_scale, displayed_elapsed, measure_grid, measure_game_region
 from .minesweeper.renderer import render_board, render_game_region
 from .wallpaper import render_procedural_wallpaper, sample_procedural_subtype
 from .schema import SceneAnnotations, SceneSpec, ResolvedScene
@@ -36,11 +35,6 @@ APPLICATIONS = {
 
 class PlacementError(ValueError):
     """A valid scene could not be packed into the desktop work area."""
-
-
-def _drawing_scale(zoom, display_scale):
-    # Underflow still represents a positive scale and reaches both drawing minima.
-    return max(sys.float_info.min, zoom * display_scale)
 
 
 def _wallpaper_source(path):

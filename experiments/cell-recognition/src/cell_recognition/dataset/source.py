@@ -11,20 +11,16 @@ from synthetic_scenes.sampling.board import sample_dimensions, sample_cell_size
 from synthetic_scenes.sampling.appearance.appearance import sample_appearance
 from synthetic_scenes.sampling.capture import sample_capture
 from synthetic_scenes.sampling.game_ui import sample_game_zoom
-from synthetic_scenes.sampling.legibility import sample_legibility
+from synthetic_scenes.sampling.legibility import sample_legibility, ensure_native_size
 
-from synthetic_scenes.minesweeper.geometry import cell_gap
-from .pitch import sample_pitch, padded_size, capture_factor
-from .pitch_capture import pad_grid
-
-from synthetic_scenes.augmentation import augment_scene
-from synthetic_scenes.image_geometry import within_image_budget, capture_size
+from synthetic_scenes.pitch_capture import capture_grid
+from synthetic_scenes.image_geometry import within_image_budget
+from synthetic_scenes.sampling.constants.board import MIN_NATIVE_SIZE
 from synthetic_scenes.preparation import prepare_scene, render_prepared
 from synthetic_scenes.source_rejection import SourceRejected
 from synthetic_scenes.generation import sample_attempt_seed
 from synthetic_scenes.sampling.scene import sample_scene
 from synthetic_scenes.sampling.legibility import apply_scene_legibility
-from synthetic_scenes.sampling.capture import resolve_downsampling
 
 from .generation_config import GenerationConfig
 from .constants import SPLITS
@@ -89,6 +85,7 @@ def _sample_visual_scene(rng, *, policy, split):
                            'appearance': appearance['metadata'],
                            **sample_legibility(policy.legibility, seed)}],
                 'capture': capture['metadata']}
+    ensure_native_size(content, metadata["games"][0], rng=rng)
     return {'scene': scene, 'capture': capture['parameters'], 'metadata': metadata}
 
 
@@ -118,74 +115,46 @@ def generate_source(*, split, index, attempt, config):
     if len(windows) != 1 or windows[0].get('type') != 'minesweeper':
         raise SourceRejected('Expected one complete Minesweeper request', reason='observation')
     game = windows[0]['content']
-    path, target = sample_pitch(rng, config.native_probability, config.pitch_distribution)
     appearance = game['appearance']
-    gaps = {key: appearance[key] for key in ('microsoft_gap_ratio', 'rounded_gap_ratio') if key in appearance}
-    if path == 'native':
-        candidates = [(n, name) for name, entry in config.sampling.board.cell_size_distribution.items()
-                      if entry['weight'] > 0 for n in range(entry['range'][0], entry['range'][1] + 1)]
-        size, category = min(candidates, key=lambda item: abs(item[0] + cell_gap(appearance['style'], item[0], **gaps) - target))
-        appearance['cell_size'] = size
-        sampled['metadata']['games'][0]['board'].update(cell_size=size, cell_size_category=category)
     requested = deepcopy(request)
     budget = config.standalone_source_budget
-    minimum = min(item['range'][0] for item in config.sampling.board.cell_size_distribution.values())
     try:
         prepared = prepare_scene(request, capture_parameters=sampled['capture'],
-                                 minimum_cell_size=config.sampling.board.min_effective_cell_size,
-                                 minimum_fit_size=minimum, native_budget=budget, capture_enabled=False)
+                                 minimum_cell_size=None,
+                                 minimum_fit_size=MIN_NATIVE_SIZE, sampling_metadata=sampled["metadata"],
+                                 native_budget=budget, capture_enabled=False)
     except SourceRejected as exc:
         if exc.reason == 'placement':
             raise SourceRejected(str(exc), reason='source_fit') from exc
         raise
     native_size = prepared.native_size
-    body = appearance['cell_size']
-    gap = cell_gap(appearance['style'], body, **gaps)
-    size = padded_size(native_size, gap)
-    factor = capture_factor(path, target, body + gap, size)
-    captured_size = capture_size(size, factor)
-    if not within_image_budget(size, budget) or not within_image_budget(captured_size, budget):
-        raise SourceRejected('Padded or captured source exceeds image budget', reason='source_budget')
-    minimum_body = config.sampling.board.min_effective_cell_size
-    if minimum_body is not None and any(body * after / before < minimum_body
-                                        for before, after in zip(size, captured_size, strict=True)):
-        raise SourceRejected('Effective cell body is below the configured minimum', reason='effective_cell_size')
-    scale = [after / before for before, after in zip(size, captured_size, strict=True)]
-    apply_scene_legibility(request, sampled['metadata'], scale)
     if random_mode:
         cells = generate_visual_board(game['rows'], game['columns'], style=appearance['style'], seed=game['seed'])
-        image, board = render_visual_board(cells, **appearance)
         identity = sha256(json.dumps(list(cells.shape)).encode('ascii') + cells.tobytes()).hexdigest()
-        board.update(board_id='board-' + identity, game_state_id='state-' + identity,
-                     status=None, generation_mode='random')
-        annotations = {'boards': [board], 'size': image.size}
-        resolved = deepcopy(request)
-        resolved['layout'] = [{'index': 0, 'cell_size': appearance['cell_size'], 'content_size': image.size}]
-    else:
-        image, resolved, annotations = render_prepared(prepared, details=('scene', 'cell'))
-    if image.mode != 'RGB' or image.size != native_size or not within_image_budget(image.size, budget):
-        raise SourceRejected('Invalid native RGB image or measured dimensions', reason='observation')
-    native_board = _board(annotations, image.size, game)
-    native_annotations = deepcopy(annotations)
-    params = native_board['style_parameters']
-    if (params['gap'] != gap or params['pitch_x'] != body + gap or params['pitch_y'] != body + gap):
-        raise SourceRejected('Renderer pitch differs from measured source', reason='observation')
-    background = None
-    if gap:
-        from synthetic_scenes.minesweeper.styles import microsoft, rounded
-        module = {'microsoft': microsoft, 'rounded': rounded}[native_board['style']]
-        palette = params.get('effective_palette', {}).get('surfaces')
-        color = int(module.background_color(palette=palette))
-        background = tuple((color >> shift) & 255 for shift in (16, 8, 0))
-    image, annotations = pad_grid(image, annotations, background=background)
-    sampled['capture']['resize_factor'] = factor
-    sampled['metadata']['capture']['resize_factor'] = factor
-    method = resolve_downsampling(rng, sampled['capture']['resampling'],
-                                  scale=min(after / before for before, after in zip(size, captured_size, strict=True)),
-                                  downsampling_weights=config.sampling.capture.downsampling_weights)
-    sampled['capture']['resampling'] = method
-    sampled['metadata']['capture']['resampling'] = method.name
-    image, annotations = augment_scene(image, annotations, **sampled['capture'])
+
+    def render_native(scales):
+        nonlocal resolved, native_board, native_annotations
+        apply_scene_legibility(request, sampled['metadata'], scales)
+        if random_mode:
+            result, rendered = render_visual_board(cells, **appearance)
+            rendered.update(board_id='board-' + identity, game_state_id='state-' + identity,
+                            status=None, generation_mode='random')
+            updated = {'boards': [rendered], 'size': result.size}
+            resolved = deepcopy(request)
+            resolved['layout'] = [{'index': 0, 'cell_size': appearance['cell_size'], 'content_size': result.size}]
+        else:
+            result, resolved, updated = render_prepared(prepared, details=('scene', 'cell'))
+        if result.mode != 'RGB' or result.size != native_size or not within_image_budget(result.size, budget):
+            raise SourceRejected('Invalid native RGB image or measured dimensions', reason='observation')
+        native_board = _board(updated, result.size, game)
+        native_annotations = deepcopy(updated)
+        return result, updated
+
+    resolved = native_board = native_annotations = None
+    image, annotations = render_native((1., 1.))
+    image, annotations, target = capture_grid(
+        image, annotations, rng=rng, policy=policy, sampled=sampled, budget=budget,
+        rerender=render_native if sampled['metadata']['games'][0]['symbol_legibility_enabled'] else None)
     if image.mode != 'RGB' or not within_image_budget(image.size, budget):
         raise SourceRejected('Invalid captured RGB image or source budget', reason='source_budget')
     board = annotations['boards'][0]
@@ -206,7 +175,7 @@ def generate_source(*, split, index, attempt, config):
                   'capture_parameters': sampled['capture'], 'capture_transform': capture,
                   'native_size': native_size, 'captured_size': image.size,
                   'native_annotations': native_annotations, 'final_pitch': pitch,
-                  'pitch_sampling': {'path': path, 'requested_pitch': target},
+                  'pitch_sampling': {'requested_pitch': target},
                   'requested_progress': game['progress'],
                   'realized_progress': None if random_mode else revealed / (game['rows'] * game['columns'] - game['mine_count'])}
     return image, annotations, provenance

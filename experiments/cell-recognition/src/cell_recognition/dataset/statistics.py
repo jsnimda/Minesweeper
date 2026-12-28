@@ -14,7 +14,7 @@ STATISTICS_REVISION = 3
 _PITCH_EDGES = (8, 10, 12, 16, 24, 32, 48, 64)
 PITCH_BIN_LABELS = ("<8", *[f"[{lo},{hi})" for lo, hi in zip(_PITCH_EDGES[:-1], _PITCH_EDGES[1:])], ">=64")
 _LEGACY_STRATA = ("style", "pitch_bin", "status", "appearance_policy", "palette_relationship")
-_EXTRA_STRATA = ("extraction_size", "pitch_path", "generation_mode", "gameplay_state")
+_EXTRA_STRATA = ("extraction_size", "generation_mode", "gameplay_state")
 
 
 def pitch_bin(pitch):
@@ -132,7 +132,6 @@ def _coverage_fields(metadata, pitch_x, pitch_y, all_hidden):
     relationship = ("same" if isinstance(covered, str) and covered == revealed
                     else {"light": "revealed_lighter", "dark": "covered_lighter"}.get(color_mode, fallback))
     result = {
-        "pitch_path": pitch["path"],
         "requested_pitch_bin": pitch_bin(pitch["requested_pitch"]),
         "fitted_pitch_bin": pitch_bin(native_pitch),
         "pitch_bin": pitch_bin((pitch_x + pitch_y) / 2),
@@ -196,8 +195,13 @@ class DatasetStatistics:
         self.pitch[pitch_key] += 1
         self.cell_pitch[pitch_key] += cell_count
         extra = _coverage_fields(metadata, pitch_x, pitch_y, visible["hidden"] == cell_count)
+        historical_path = metadata.provenance["pitch_sampling"].get("path")
+        if historical_path is not None:
+            extra["pitch_path"] = historical_path
+            self.strata.setdefault("pitch_path", defaultdict(_VisibleCoverage))
         legacy_method = (metadata.provenance["capture_transform"]["resampling"]
-                         if extra["pitch_path"] == "scaled" else "not applied")
+                         if historical_path == "scaled" or (historical_path is None and
+                            metadata.provenance["capture_transform"]["resize_factor"] != 1) else "not applied")
         self.legacy_capture_boards[legacy_method] += 1
         self.legacy_capture_cells[legacy_method] += cell_count
         for name, value in extra.items():
@@ -206,6 +210,8 @@ class DatasetStatistics:
             self.cell_distributions[name][value] += cell_count
         strata = [("style", fields["style"]), ("appearance_policy", fields["appearance_mode"]),
                   *((name, extra[name]) for name in ("pitch_bin", "palette_relationship", *_EXTRA_STRATA) if name in extra)]
+        if historical_path is not None:
+            strata.append(("pitch_path", historical_path))
         if "status" in fields:
             strata.append(("status", fields["status"]))
         for name, value in strata:

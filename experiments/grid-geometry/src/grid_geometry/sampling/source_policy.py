@@ -11,13 +11,6 @@ def default_geometry_source_policy():
         policy,
         board=replace(
             policy.board,
-            cell_size_distribution={
-                "uniform": {
-                    "weight": 1,
-                    "range": (12, 64),
-                },
-            },
-            cell_size_weights_by_longest_dimension=None,
             min_effective_cell_size=None,
         ),
         game_ui=replace(

@@ -9,7 +9,7 @@ from synthetic_scenes.generation import (export_directory, sample_attempt_seed, 
                                          write_json, write_jsonl_record)
 from synthetic_scenes.image_geometry import capture_size, within_image_budget
 from synthetic_scenes.minesweeper.board import generate_game
-from synthetic_scenes.sampling.legibility import apply_glyph_legibility
+from synthetic_scenes.sampling.legibility import apply_glyph_legibility, validate_fitted_size
 from synthetic_scenes.minesweeper.numeric_legibility import MAX_NUMERIC_SCALE, measure_layout
 from synthetic_scenes.minesweeper.geometry import (cell_gap, displayed_elapsed, effective_cell_size,
                                                   measure_grid, numeric_render_window, region_layout)
@@ -17,6 +17,8 @@ from synthetic_scenes.png_encoding import export_png
 from synthetic_scenes.provenance import run_provenance
 from synthetic_scenes.sampling.capture import sample_capture
 from synthetic_scenes.sampling.scene import sample_game_content
+from synthetic_scenes.sampling.constants.board import MIN_NATIVE_SIZE
+from synthetic_scenes.sampling.board import resolution_cap
 from synthetic_scenes.sampling.utils import choose
 from synthetic_scenes.source_rejection import SourceRejected
 
@@ -79,9 +81,11 @@ def _fit(appearance, game, component, target_height, factor, budget):
     appearance['zoom'] = 1.
     layout = _layout(appearance, game)
     box = layout[component]
-    appearance['zoom'] = max(.25, min(4., target_height / ((box[3]-box[1]) * factor)))
-    for cell in range(appearance['cell_size'], 7, -1):
+    desired_zoom = max(.25, min(4., target_height / ((box[3]-box[1]) * factor)))
+    cap = resolution_cap(*game['board'].shape)
+    for cell in range(appearance['cell_size'], MIN_NATIVE_SIZE - 1, -1):
         appearance['cell_size'] = cell
+        appearance['zoom'] = min(cap / cell, max(desired_zoom, MIN_NATIVE_SIZE / cell))
         layout = _layout(appearance, game)
         if (within_image_budget(layout['size'], budget)
                 and within_image_budget(capture_size(layout['size'], factor), budget)):
@@ -156,7 +160,11 @@ def generate_sample(task, *, config, faces=None):
     for attempt in range(config.max_attempts):
         seed = sample_attempt_seed(config.seed, split, index, attempt, 'source')
         rng = Random(seed)
-        sampled = sample_game_content(rng, policy=policy, board_count=1, split=split, faces=faces)
+        try:
+            sampled = sample_game_content(rng, policy=policy, board_count=1, split=split, faces=faces)
+        except SourceRejected as exc:
+            reasons[exc.reason] += 1
+            continue
         content = sampled['content']
         appearance = content['appearance']
         capture = sample_capture(rng, policy=policy.capture)
@@ -178,7 +186,11 @@ def generate_sample(task, *, config, faces=None):
                 if str(exc) != 'Numeric typography cannot fit the control height':
                     raise
                 raise SourceRejected(str(exc), reason='small_ink') from exc
-            if config.render_mode == 'full_region':
+            full_region = config.render_mode == 'full_region'
+            minimum = sampled['metadata']['minimum_glyph_height'] if full_region else None
+            validate_fitted_size(appearance, appearance['cell_size'], minimum,
+                                 cap=resolution_cap(content['rows'], content['columns']))
+            if full_region:
                 apply_glyph_legibility(appearance, sampled['metadata'])
             if config.render_mode == 'full_region' and sampled['metadata']['symbol_legibility_enabled']:
                 native_size = _source_size(layout, component, factor, blur, config)

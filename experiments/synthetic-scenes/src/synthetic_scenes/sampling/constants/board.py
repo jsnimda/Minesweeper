@@ -28,7 +28,7 @@ BOARD_SIZE_WEIGHTS = {
 
 BOARD_DIMENSION_DISTRIBUTION = {
     "small": {
-        "weight": 40,
+        "weight": 35,
         "range": (5, 19),
     },
     "normal": {
@@ -36,11 +36,11 @@ BOARD_DIMENSION_DISTRIBUTION = {
         "range": (20, 39),
     },
     "large": {
-        "weight": 20,
+        "weight": 15,
         "range": (40, 69),
     },
     "extra_large": {
-        "weight": 5,
+        "weight": 15,
         "range": (70, 100),
     },
 }
@@ -71,30 +71,13 @@ MINE_DENSITY_RANGE = (0.05, 0.25)
 # Minimum cell width and height after capture, in pixels.
 MIN_EFFECTIVE_CELL_SIZE = 8.0
 
-# Logical cell sizes, before display scaling and capture.
+MIN_NATIVE_SIZE = 10
+MIN_TARGET_PITCH = {"safe": 10, "extended": 8}
+RESOLUTION_BANDS = ((8, 10), (10, 12), (12, 16), (16, 24), (24, 32), (32, 48), (48, 64))
+RESOLUTION_CAPS = ((19, 64), (39, 48), (69, 32), (100, 24))
 
-CELL_SIZE_DISTRIBUTION = {
-    "small": {
-        "weight": 20,
-        "range": (12, 19),
-    },
-    "normal": {
-        "weight": 65,
-        "range": (20, 32),
-    },
-    "large": {
-        "weight": 13,
-        "range": (33, 48),
-    },
-    "extra_large": {
-        "weight": 2,
-        "range": (49, 64),
-    },
-}
 
-CELL_SIZE_WEIGHTS_BY_LONGEST_DIMENSION = [
-    {"range": (5, 19), "weights": {"small": 20, "normal": 65, "large": 13, "extra_large": 2}},
-    {"range": (20, 39), "weights": {"small": 30, "normal": 60, "large": 9, "extra_large": 1}},
-    {"range": (40, 69), "weights": {"small": 50, "normal": 45, "large": 4, "extra_large": 1}},
-    {"range": (70, 100), "weights": {"small": 70, "normal": 27, "large": 2, "extra_large": 1}},
-]
+def resolution_config():
+    return {"native_minimum": MIN_NATIVE_SIZE, "target_minimum": dict(MIN_TARGET_PITCH),
+            "bands": [list(band) for band in RESOLUTION_BANDS],
+            "caps": [list(cap) for cap in RESOLUTION_CAPS]}

@@ -22,7 +22,7 @@ def test_mode_endpoints_and_shared_domains(probability, mode):
     assert policy.board.use_standard_mine_counts == (mode == 'normal')
     for name in ('appearance', 'capture', 'game_ui', 'desktop'):
         assert getattr(policy, name) == getattr(config.sampling, name)
-    assert policy.board.cell_size_distribution == config.sampling.board.cell_size_distribution
+    assert policy.board.target_pitch == config.sampling.board.target_pitch
     assert policy.board.board_size_weights == config.sampling.board.board_size_weights
 
 

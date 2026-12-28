@@ -8,7 +8,7 @@ import pytest
 from cell_recognition.dataset import source
 from cell_recognition.dataset.generation_config import GenerationConfig
 from synthetic_scenes.augmentation import augment_scene
-from synthetic_scenes import preparation
+from synthetic_scenes import preparation, pitch_capture
 from synthetic_scenes.render import PlacementError
 from synthetic_scenes.generation import sample_attempt_seed
 from synthetic_scenes.sampling import scene as shared_scene
@@ -41,11 +41,11 @@ def _fake_pipeline(monkeypatch, *, target=13.6):
         calls.append(('capture', kwargs))
         return augment_scene(image, annotations, **kwargs)
     monkeypatch.setattr(source, 'sample_scene', sample)
-    monkeypatch.setattr(source, 'sample_pitch', lambda *args: ('scaled', target))
+    monkeypatch.setattr(pitch_capture, 'sample_target_pitch', lambda *args, **kwargs: target)
     monkeypatch.setattr(preparation, 'fit_standalone', fit)
     monkeypatch.setattr(preparation, 'measure_content', lambda *args: (30, 20))
     monkeypatch.setattr(source, 'render_prepared', render)
-    monkeypatch.setattr(source, 'augment_scene', capture)
+    monkeypatch.setattr(pitch_capture, 'augment_scene', capture)
     return calls
 
 
@@ -132,53 +132,18 @@ def test_incomplete_board_and_budget_rejected(monkeypatch):
     assert error.value.reason == 'source_budget'
 
 
-def test_capture_budget_rejection_precedes_render(monkeypatch):
+def test_capture_budget_rejection_before_resize(monkeypatch):
     calls = _fake_pipeline(monkeypatch, target=20.)
     config = GenerationConfig(standalone_source_budget={'max_dimension': 50, 'max_pixels': 2500})
     with pytest.raises(source.SourceRejected) as error:
         source.generate_source(split='train', index=0, attempt=0, config=config)
     assert error.value.reason == 'source_budget'
-    assert not any(call[0] == 'render' for call in calls)
-
-
-def test_effective_cell_size_rejection_precedes_render(monkeypatch):
-    from cell_recognition.dataset import source
-    from cell_recognition.dataset.generation_config import GenerationConfig
-
-    game = {'appearance': {'cell_size': 16, 'style': 'classic'}}
-    request = {'mode': 'grid', 'windows': [{'type': 'minesweeper', 'content': game}]}
-    monkeypatch.setattr(source, 'sample_scene', lambda *args, **kwargs: {
-        'scene': request, 'capture': {'resize_factor': 0.5, 'resampling': Image.Resampling.LANCZOS,
-                                      'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}})
-    monkeypatch.setattr(source, 'sample_pitch', lambda *args: ('scaled', 16.))
-    monkeypatch.setattr(preparation, 'fit_standalone', lambda *args, **kwargs: None)
-    monkeypatch.setattr(preparation, 'measure_content', lambda *args, **kwargs: (100, 100))
-    monkeypatch.setattr(preparation, 'meets_minimum_effective_cell_size', lambda *args, **kwargs: False)
-    def unexpected_render(*args, **kwargs):
-        raise AssertionError('rejected source reached rendering')
-    monkeypatch.setattr(source, 'render_prepared', unexpected_render)
-    try:
-        source.generate_source(split='train', index=0, attempt=0, config=GenerationConfig())
-    except source.SourceRejected as exc:
-        assert exc.reason == 'effective_cell_size'
-    else:
-        raise AssertionError('source was not rejected')
-
-
-def test_native_path_chooses_nearest_native_pitch_and_does_not_resize(monkeypatch):
-    calls = _fake_pipeline(monkeypatch)
-    monkeypatch.setattr(source, 'sample_pitch', lambda *args: ('native', 10.3))
-    image, annotations, provenance = source.generate_source(split='train', index=0, attempt=0, config=GenerationConfig())
-    assert image.size == (30, 20)
-    assert provenance['requested_scene']['windows'][0]['content']['appearance']['cell_size'] == 10
-    assert provenance['pitch_sampling'] == {'path': 'native', 'requested_pitch': 10.3}
-    assert provenance['final_pitch'] == (10., 10.)
-    assert [call[1]['resize_factor'] for call in calls if call[0] == 'capture'] == [1.]
+    assert not any(call[0] == 'capture' for call in calls)
 
 
 @pytest.mark.parametrize('style', ['microsoft', 'rounded'])
-@pytest.mark.parametrize('path,target', [('native', 13.6), ('scaled', 13.6), ('scaled', 45.)])
-def test_real_gapped_render_uses_full_lattice(monkeypatch, style, path, target):
+@pytest.mark.parametrize('target', [8., 13.6, 45.])
+def test_real_gapped_render_uses_full_lattice(monkeypatch, style, target):
     from cell_recognition.dataset.schema import build_annotation, config_fingerprint, validate_annotation
     from cell_recognition.dataset.schema import source_input_size
     config = GenerationConfig(normal_probability=0, random_probability=0)
@@ -188,7 +153,7 @@ def test_real_gapped_render_uses_full_lattice(monkeypatch, style, path, target):
     appearance = replace(policy.appearance, style=replace(policy.appearance.style,
                          board_style_weights={style: 1}, appearance_mode_weights={'default': 1}))
     config = replace(config, sampling=replace(policy, board=board, gameplay=gameplay, appearance=appearance))
-    monkeypatch.setattr(source, 'sample_pitch', lambda *args: (path, target))
+    monkeypatch.setattr(pitch_capture, 'sample_target_pitch', lambda *args, **kwargs: target)
     image, annotations, provenance = source.generate_source(split='train', index=0, attempt=0, config=config)
     annotation = build_annotation(image, annotations, provenance, split='train', sample_id='000000',
                                   config_sha256=config_fingerprint(config), attempt=0)
@@ -199,12 +164,12 @@ def test_real_gapped_render_uses_full_lattice(monkeypatch, style, path, target):
     assert 'legibility_capture_scale' not in provenance['requested_scene']['windows'][0]['content']['appearance']
     width, height = source_input_size(annotation['source'])
     assert width == height and 8 <= width <= 32
-    if path == 'scaled' and target > 32:
+    if target > 32:
         assert width == 32
 
 
 @pytest.mark.parametrize('status', ['new', 'won', 'lost'])
-@pytest.mark.parametrize('glyph_mode,probability', [(None, 1.), ('safe', 0.), ('off', 1.)])
+@pytest.mark.parametrize('glyph_mode,probability', [('extended', 1.), ('safe', 0.), ('safe', 1.)])
 def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, glyph_mode, probability):
     from cell_recognition.dataset.generator import _manifest
     from cell_recognition.dataset.schema import build_annotation, validate_annotation
@@ -219,7 +184,7 @@ def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, gl
     config = replace(config, normal_gameplay=gameplay,
                      sampling=replace(policy, board=board, appearance=appearance,
                                       legibility=LegibilityPolicy(probability, glyph_mode)))
-    monkeypatch.setattr(source, 'sample_pitch', lambda *args: ('scaled', 13.6))
+    monkeypatch.setattr(pitch_capture, 'sample_target_pitch', lambda *args, **kwargs: 13.6)
     image, annotations, provenance = source.generate_source(split='train', index=0, attempt=0, config=config)
     manifest = _manifest(tmp_path / 'normal', config)
     annotation = build_annotation(image, annotations, provenance, split='train', sample_id='000000',
@@ -236,7 +201,7 @@ def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, gl
 def test_probability_uses_actual_capture_scale(monkeypatch, probability):
     _fake_pipeline(monkeypatch)
     config = _unrestricted_config()
-    config = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy(probability)))
+    config = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy(probability, "extended")))
     _, _, provenance = source.generate_source(split='val', index=5, attempt=2, config=config)
     assert provenance['sampling']['games'][0]['symbol_legibility_enabled'] is bool(probability)
     appearance = provenance['fitted_scene']['windows'][0]['content']['appearance']

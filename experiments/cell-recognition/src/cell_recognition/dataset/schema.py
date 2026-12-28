@@ -36,11 +36,26 @@ from ..labels import (
 )
 from .constants import SPLITS, STATUSES, THEMES
 from .gameplay_mix import validate_normal_options, validate_random_probability
-from .pitch import padded_size, lattice_edges, capture_factor, validate_pitch_policy, extraction_size
+
+
+def _padded_extent(native, gap):
+    """The saved lattice spans the physical extent plus the gap and odd-gap surplus."""
+    return native + gap + gap % 2
+
+
+def _saved_cap(resolution, rows, columns):
+    caps = resolution["caps"]
+    return next((cap for limit, cap in caps if max(rows, columns) <= limit), caps[-1][1])
+
+
+def extraction_size(pitch_x, pitch_y):
+    return max(8, min(32, round((pitch_x + pitch_y) / 2)))
+
 
 
 SCHEMA_VERSION = 5
-GENERATOR_REVISION = "cell-recognition-board-export-v7"
+PREVIOUS_GENERATOR_REVISION = "cell-recognition-board-export-v7"
+GENERATOR_REVISION = "cell-recognition-board-export-v8"
 EVALUATION_POLICY = "synthetic_board_identity"
 INCOMPLETE_MARKER = "_INCOMPLETE"
 
@@ -136,12 +151,14 @@ def validate_manifest(manifest: dict) -> "SavedGenerationConfig":
             "dataset provenance")
     for name in ("generator_revision", "renderer_revision", "source_revision"):
         _text(provenance[name], name)
-    if provenance["generator_revision"] != GENERATOR_REVISION:
+    if provenance["generator_revision"] not in (GENERATOR_REVISION, PREVIOUS_GENERATOR_REVISION):
         raise ValueError('schema 5 requires the current generator revision')
     if type(provenance["environment"]) is not dict or not provenance["environment"]:
         raise ValueError("environment must describe the generation environment")
 
     config = SavedGenerationConfig(manifest["generation_config"])
+    if config.historical != (provenance["generator_revision"] == PREVIOUS_GENERATOR_REVISION):
+        raise ValueError("Generation policy disagrees with generator revision")
     if manifest["config_sha256"] != config_fingerprint(config):
         raise ValueError("config_sha256 does not match generation_config")
     return config
@@ -217,7 +234,9 @@ def _source(source):
     ):
         if pitch != cell + gap or native != count * pitch - gap:
             raise ValueError(f'{axis} native dimensions disagree with renderer pitch')
-        expected = lattice_edges(count, pitch, gap, final / padded_size((native,), gap)[0])
+        scale = final / _padded_extent(native, gap)
+        inset = (gap % 2) * scale / 2
+        expected = [inset + i * pitch * scale for i in range(count + 1)]
         if any(not math.isclose(actual, target, rel_tol=0, abs_tol=1e-7)
                for actual, target in zip(source[axis], expected, strict=True)):
             raise ValueError(f'{axis} disagree with renderer cell boundaries')
@@ -229,7 +248,7 @@ def source_pitch(source: dict) -> tuple[float, float]:
     width, height = source["image_size"]
     rendering = source["rendering"]
     params = rendering["style_parameters"]
-    native_width, native_height = padded_size(rendering["native_size"], params["gap"])
+    native_width, native_height = (_padded_extent(n, params["gap"]) for n in rendering["native_size"])
     return (params["pitch_x"] * (width / native_width),
             params["pitch_y"] * (height / native_height))
 
@@ -337,16 +356,16 @@ class SavedGenerationConfig:
     """Validate the saved envelope without reimplementing shared policy classes."""
 
     def __init__(self, data):
+        self.historical = "native_probability" in data
         _fields(data, 'train val test seed workers png_compression max_attempts progress '
-                'standalone_source_budget sampling native_probability pitch_distribution '
+                'standalone_source_budget sampling '
                 'normal_probability normal_gameplay normal_mine_density_range normal_use_standard_mine_counts', 'generation_config',
-                optional=('enforce_symbol_legibility', 'random_probability'))
+                optional=('enforce_symbol_legibility', 'random_probability', 'native_probability', 'pitch_distribution'))
         if type(data.get('enforce_symbol_legibility', False)) is not bool:
             raise ValueError('enforce_symbol_legibility must be boolean')
         validate_normal_options(data['normal_probability'], data['normal_mine_density_range'],
                                 data['normal_use_standard_mine_counts'])
         validate_random_probability(data['normal_probability'], data.get('random_probability', 0))
-        validate_pitch_policy(data["native_probability"], data["pitch_distribution"])
         self._data = deepcopy(data)
         for name in ('train', 'val', 'test', 'seed'):
             _integer(data[name], name)
@@ -374,7 +393,7 @@ class SavedGenerationConfig:
         try:
             board, gameplay, capture = policy['board'], policy['gameplay'], policy['capture']
             for name in ('board_size_weights', 'max_board_dimension_by_count', 'min_board_dimension',
-                         'aspect_ratio_weights', 'portrait_probability', 'mine_density_range', 'cell_size_distribution',
+                         'aspect_ratio_weights', 'portrait_probability', 'mine_density_range',
                          'board_dimension_distribution', 'use_standard_mine_counts', 'min_effective_cell_size'):
                 board[name]
             _validate_gameplay_policy(gameplay, 'balanced')
@@ -400,8 +419,32 @@ class SavedGenerationConfig:
                 raise ValueError('Invalid resize_probability')
             if probability != 0:
                 raise ValueError('Generic resize_probability must be zero')
-            if board.get('cell_size_weights_by_longest_dimension') is not None:
-                raise ValueError('conditional cell size sampling must be disabled')
+            if self.historical:
+                _range(data["native_probability"], (0., 1.), "native_probability")
+                if not data["pitch_distribution"] or not board["cell_size_distribution"]:
+                    raise ValueError("Missing historical resolution settings")
+                if "resolution" in board or "target_pitch" in board or board.get("cell_size_weights_by_longest_dimension"):
+                    raise ValueError("Invalid historical board policy")
+                for lo, hi, weight in data["pitch_distribution"]:
+                    if not 8 <= lo < hi <= 64 or weight < 0:
+                        raise ValueError("Invalid historical pitch band")
+            else:
+                if "pitch_distribution" in data or "cell_size_distribution" in board:
+                    raise ValueError("Mixed resolution policies")
+                resolution = board["resolution"]
+                _fields(resolution, "native_minimum target_minimum bands caps", "resolution")
+                bands = resolution["bands"]
+                caps = resolution["caps"]
+                if (board["target_pitch"] is not True or policy.get("legibility", {}).get("glyph_mode")
+                        not in ("safe", "extended") or not bands or not caps
+                        or resolution["native_minimum"] != resolution["target_minimum"]["safe"]
+                        or resolution["target_minimum"]["extended"] != bands[0][0]
+                        or resolution["native_minimum"] != bands[0][1]
+                        or any(lo >= hi for lo, hi in bands)
+                        or any(a[1] != b[0] for a, b in zip(bands, bands[1:]))
+                        or any(cap not in [hi for _, hi in bands] for _, cap in caps)
+                        or any(a[0] >= b[0] or a[1] <= b[1] for a, b in zip(caps, caps[1:]))):
+                    raise ValueError("Invalid target pitch policy")
             if dict(policy['game_ui']['game_zoom_weights']) != {1.: 1}:
                 raise ValueError('game zoom must be fixed at one')
             style = policy['appearance']['style']
@@ -426,7 +469,7 @@ class SavedGenerationConfig:
                     _number(value, 'policy range')
                 if bounds[0] > bounds[1]:
                     raise ValueError('Invalid saved policy range')
-        except (KeyError, TypeError) as exc:
+        except (KeyError, TypeError, IndexError) as exc:
             raise ValueError(f'Incomplete saved sampling policy: {exc}') from exc
 
     def to_dict(self):
@@ -522,13 +565,17 @@ def _validate_provenance(annotation, states, final_pitch, config):
     width, height = source['image_size']
     native = source['rendering']['native_size']
     params = source['rendering']['style_parameters']
-    padded = padded_size(native, params['gap'])
+    padded = tuple(_padded_extent(n, params['gap']) for n in native)
     pitch_info = p['pitch_sampling']
-    _fields(pitch_info, 'path requested_pitch', 'pitch sampling')
-    path, requested_pitch = pitch_info['path'], pitch_info['requested_pitch']
+    historical = 'path' in pitch_info
+    _fields(pitch_info, 'path requested_pitch' if historical else 'requested_pitch', 'pitch sampling')
+    if historical and (pitch_info['path'] not in ('native', 'scaled') or
+                       (config is not None and not config.historical)):
+        raise ValueError('Invalid historical pitch metadata')
+    requested_pitch = pitch_info['requested_pitch']
     _range(requested_pitch, (8, 64), 'requested_pitch')
-    if path not in ('native', 'scaled') or params['pitch_x'] != params['pitch_y'] or params['zoom'] != 1:
-        raise ValueError('Invalid pitch sampling path or native geometry')
+    if params['pitch_x'] != params['pitch_y'] or params['zoom'] != 1:
+        raise ValueError('Invalid native pitch geometry')
     capture = p['capture_transform']
     _fields(capture, 'resize_factor actual_scale brightness contrast blur jpeg_quality resampling', 'capture_transform')
     factor = capture['resize_factor']
@@ -537,10 +584,13 @@ def _validate_provenance(annotation, states, final_pitch, config):
         raise ValueError('capture dimensions disagree with resize factor')
     if len(capture['actual_scale']) != 2 or any(not _close(a, b) for a, b in zip(capture['actual_scale'], (width/padded[0], height/padded[1]), strict=True)):
         raise ValueError('capture actual_scale disagrees with raster dimensions')
-    if not _close(factor, capture_factor(path, requested_pitch, params['pitch_x'], padded)):
+    if historical:
+        if pitch_info['path'] == 'native' and factor != 1:
+            raise ValueError('Historical native capture must have unit scale')
+        if pitch_info['path'] == 'scaled' and any(not 8 - 1e-7 <= v <= 32 + 1e-7 for v in final_pitch):
+            raise ValueError('Historical scaled pitch outside 8–32 px')
+    elif not _close(factor, requested_pitch / params['pitch_x']):
         raise ValueError('resize_factor disagrees with pitch sampling')
-    if path == 'scaled' and any(not 8 - 1e-7 <= v <= 32 + 1e-7 for v in final_pitch):
-        raise ValueError('Scaled pitch outside 8–32 px')
     if len(p['final_pitch']) != 2 or any(not _close(a, b) for a, b in zip(p['final_pitch'], final_pitch, strict=True)):
         raise ValueError('final_pitch disagrees with renderer geometry')
     requested, fitted, resolved = (p[name] for name in ('requested_scene', 'fitted_scene', 'resolved_scene'))
@@ -668,15 +718,28 @@ def _validate_provenance(annotation, states, final_pitch, config):
     if config is None:
         return
     data = config.to_dict()
-    probability = data['native_probability']
-    if (path == 'native' and probability == 0) or (path == 'scaled' and probability == 1):
-        raise ValueError('Pitch path disabled by saved policy')
-    if not any(lo <= requested_pitch <= hi and weight > 0 for lo, hi, weight in data['pitch_distribution']):
-        raise ValueError('Requested pitch outside enabled bands')
-    minimum_body = data['sampling']['board']['min_effective_cell_size']
-    if minimum_body is not None and any(params['cell_size'] * scale < minimum_body
-                                        for scale in capture['actual_scale']):
-        raise ValueError('Effective cell body below saved policy minimum')
+    if config.historical:
+        if not historical:
+            raise ValueError('Missing historical pitch metadata')
+        probability = data['native_probability']
+        if (pitch_info['path'] == 'native' and probability == 0) or (pitch_info['path'] == 'scaled' and probability == 1):
+            raise ValueError('Historical pitch path disabled by policy')
+        if not any(lo <= requested_pitch <= hi and weight > 0 for lo, hi, weight in data['pitch_distribution']):
+            raise ValueError('Requested pitch outside enabled bands')
+        minimum_body = data['sampling']['board']['min_effective_cell_size']
+        if minimum_body is not None and any(params['cell_size'] * scale < minimum_body
+                                            for scale in capture['actual_scale']):
+            raise ValueError('Effective cell body below saved policy minimum')
+    else:
+        mode = data['sampling']['legibility']['glyph_mode']
+        resolution = data['sampling']['board']['resolution']
+        cap = _saved_cap(resolution, game['rows'], game['columns'])
+        if not resolution['target_minimum'][mode] <= requested_pitch <= cap:
+            raise ValueError('Requested pitch outside enabled bands')
+        if not resolution['native_minimum'] <= params['cell_size'] <= cap:
+            raise ValueError('Native cell size outside policy')
+        if not legibility['font']['minimum_met']:
+            raise ValueError('Native glyph height below policy')
     for size in (padded, (width, height)):
         _size_budget(size, data['standalone_source_budget'])
     expected_seed = f"{data['seed']}:{annotation['split']}:{int(annotation['sample_id'])}:{p['attempt']}:scene"
@@ -787,15 +850,27 @@ def _matches_policy(p, source, policy, game, before):
         max_count = max(1, min(area - 1, round(area * hi)))
         if not min_count <= mines <= max_count:
             raise ValueError('mine count outside rounded density range')
-    cell = board_policy['cell_size_distribution'][board['cell_size_category']]
-    weight = cell['weight']
-    if weight <= 0 or not cell['range'][0] <= board['cell_size'] <= cell['range'][1]:
-        raise ValueError('sampled cell size outside policy')
-    if board['cell_size'] != before['appearance']['cell_size']:
-        raise ValueError('sampled cell size disagrees with request')
-    minimum = min(entry['range'][0] for entry in board_policy['cell_size_distribution'].values())
-    if not min(minimum, board['cell_size']) <= game['appearance']['cell_size'] <= board['cell_size']:
-        raise ValueError('fitted cell size is outside shared fitting limits')
+    if 'resolution' not in board_policy:
+        distribution = board_policy['cell_size_distribution']
+        cell = distribution[board['cell_size_category']]
+        if cell['weight'] <= 0 or not cell['range'][0] <= board['cell_size'] <= cell['range'][1]:
+            raise ValueError('sampled cell size outside policy')
+        if board['cell_size'] != before['appearance']['cell_size']:
+            raise ValueError('sampled cell size disagrees with request')
+        minimum = min(entry['range'][0] for entry in distribution.values())
+        if not min(minimum, board['cell_size']) <= game['appearance']['cell_size'] <= board['cell_size']:
+            raise ValueError('fitted cell size is outside shared fitting limits')
+    else:
+        resolution = board_policy['resolution']
+        cap = _saved_cap(resolution, rows, columns)
+        if not resolution['native_minimum'] <= board['cell_size'] <= cap:
+            raise ValueError('sampled cell size outside policy')
+        adjustment = sampled.get('native_size_adjustment', {})
+        if not board['cell_size'] <= before['appearance']['cell_size'] <= cap or (
+                adjustment and adjustment['initial'] != board['cell_size']):
+            raise ValueError('sampled cell size disagrees with request')
+        if not resolution['native_minimum'] <= game['appearance']['cell_size'] <= before['appearance']['cell_size']:
+            raise ValueError('fitted cell size is outside shared fitting limits')
     if p['generation_mode'] != 'random':
         gameplay = policy['gameplay']
         category = sampled['gameplay_category']

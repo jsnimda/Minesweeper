@@ -36,6 +36,12 @@ class SamplingPolicy:
                 raise ValueError(f"Invalid {name} policy")
             object.__setattr__(self, name, value)
 
+        if self.board.target_pitch:
+            if self.legibility.glyph_mode not in ("safe", "extended"):
+                raise ValueError("Target pitch requires safe or extended glyph mode")
+            if self.capture.resize_probability != 0:
+                raise ValueError("Target pitch requires disabled ordinary resizing")
+
     def to_dict(self):
         return {"appearance": asdict(self.appearance), "board": self.board.to_dict(),
                 "gameplay": self.gameplay.to_dict(), "game_ui": self.game_ui.to_dict(),

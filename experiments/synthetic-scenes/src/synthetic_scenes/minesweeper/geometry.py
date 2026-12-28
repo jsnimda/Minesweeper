@@ -1,11 +1,17 @@
 """Pure measurement functions shared by planning and rasterization."""
 import math
+import sys
 
 
 from .defaults import CELL_SIZE, MICROSOFT_GAP_RATIO, REGION_PADDING_SCALE, ROUNDED_GAP_RATIO, STYLE, ZOOM
 from .validation import validate_gap_ratios, validate_style
 
 REGION_PADDING_SCALE_RANGE = (0.5, 2.0)
+
+
+def drawing_scale(zoom, display_scale):
+    # Underflow still represents a positive scale and reaches both drawing minima.
+    return max(sys.float_info.min, zoom * display_scale)
 
 
 def validate_zoom(zoom):

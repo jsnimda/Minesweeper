@@ -7,41 +7,22 @@ from PIL import Image
 import pytest
 
 from cell_recognition.dataset.generation_config import GenerationConfig
-from cell_recognition.dataset.pitch import (PITCH_BANDS, sample_pitch, padded_size,
-    capture_factor, lattice_edges, extraction_size)
-from cell_recognition.dataset.pitch_capture import pad_grid
+from synthetic_scenes.pitch_capture import padded_size, lattice_edges, pad_grid
+from cell_recognition.dataset.schema import extraction_size
 from cell_recognition.dataset.schema import validate_annotation, source_input_size
 from cell_recognition.extraction import extract_cells
 from synthetic_scenes.augmentation import augment_scene
 from synthetic_scenes.image_geometry import capture_size
 
 
-@pytest.mark.parametrize('path,requested,native,expected', [
-    ('native', 48., 48, 1.), ('scaled', 42.5, 48, 32/48),
-    ('scaled', 13.68, 24, .57), ('scaled', 8.2, 24, 8.2/24),
-    ('scaled', 20., 10, 2.),
-])
-def test_combined_scale(path, requested, native, expected):
-    size = (native*7, native*5)
-    assert capture_factor(path, requested, native, size) == pytest.approx(expected)
-
-
-def test_scaled_raster_pitch_bounds_with_odd_padding():
-    for native in range(8, 81):
-        for rows, columns in ((5, 100), (6, 7), (100, 5), (9, 9)):
-            for extra in (0, 1):
-                size = (columns*native+extra, rows*native+extra)
-                for requested in (8., 8.01, 13.68, 31.99, 32., 64.):
-                    factor = capture_factor('scaled', requested, native, size)
-                    result = capture_size(size, factor)
-                    pitches = [native * b/a for a, b in zip(size, result)]
-                    assert all(8 <= p <= 32 for p in pitches)
-                    assert 8 <= extraction_size(*pitches) <= 32
+def test_extraction_limits_are_independent_of_pitch():
+    assert extraction_size(7.9, 7.9) == 8
+    assert extraction_size(64., 64.) == 32
 
 
 @pytest.mark.parametrize('gap', [0, 1, 2, 3, 4])
-@pytest.mark.parametrize('path,requested', [('native', 10.), ('scaled', 13.68), ('scaled', 45.)])
-def test_full_pitch_capture_preserves_pixels_and_fractional_lattice(gap, path, requested):
+@pytest.mark.parametrize('requested', [8., 13.68, 24., 45.])
+def test_full_pitch_capture_preserves_pixels_and_fractional_lattice(gap, requested):
     pitch, rows, columns = 24, 5, 7
     size = (columns*pitch-gap, rows*pitch-gap)
     image = Image.new('RGB', size, (9, 19, 29))
@@ -54,10 +35,10 @@ def test_full_pitch_capture_preserves_pixels_and_fractional_lattice(gap, path, r
     assert padded.size == padded_size(size, gap)
     assert padded.crop((pad, pad, pad+size[0], pad+size[1])).tobytes() == image.tobytes()
     assert annotations['boards'][0]['x_edges'] == [0., size[0]]
-    factor = capture_factor(path, requested, pitch, padded.size)
+    factor = requested / pitch
     captured, metadata = augment_scene(padded, metadata, resize_factor=factor)
     transformed = metadata['boards'][0]
-    if path == 'native':
+    if factor == 1:
         assert captured.tobytes() == padded.tobytes()
     else:
         assert captured.tobytes() == padded.resize(captured.size, Image.Resampling.LANCZOS).tobytes()
@@ -70,26 +51,6 @@ def test_full_pitch_capture_preserves_pixels_and_fractional_lattice(gap, path, r
     output_size = extraction_size(pitch*captured.width/padded.width, pitch*captured.height/padded.height)
     cells = extract_cells(np.array(captured), x, y, output_height=output_size, output_width=output_size)
     assert cells.valid.all() and cells.images.shape == (rows, columns, output_size, output_size, 3)
-
-
-def test_pitch_sampling_determinism_and_weights():
-    rng = Random(19)
-    draws = [sample_pitch(rng, .5, PITCH_BANDS) for _ in range(10000)]
-    assert .48 < sum(path == 'native' for path, _ in draws)/len(draws) < .52
-    for lo, hi, weight in PITCH_BANDS:
-        fraction = sum(lo <= pitch < hi for _, pitch in draws)/len(draws)
-        assert abs(fraction-weight/100) < .02
-    assert any(pitch % 1 for _, pitch in draws)
-    replay = Random(19)
-    assert draws == [sample_pitch(replay, .5, PITCH_BANDS) for _ in draws]
-
-
-@pytest.mark.parametrize('overrides', [dict(native_probability=-.1), dict(native_probability=True),
-    dict(pitch_distribution=((7, 10, 1),)), dict(pitch_distribution=((8, 10, 0),)),
-    dict(pitch_distribution=((8, 12, 1), (10, 16, 1)))])
-def test_invalid_pitch_policy(overrides):
-    with pytest.raises(ValueError):
-        GenerationConfig(**overrides)
 
 
 def test_schema_preserves_odd_gap_full_edges(record_v5):

@@ -318,12 +318,6 @@ def test_saved_policy_validation_respects_custom_distributions(dataset):
         config["effective_positive_policy"],
         config["effective_negative_policy"],
     ):
-        policy["board"]["cell_size_distribution"] = {
-            "custom": {
-                "weight": 1,
-                "range": [19, 25],
-            },
-        }
         policy["game_ui"]["game_zoom_weights"] = [[1.25, 1]]
         policy["desktop"]["resolution_category_weights"] = {
             "full_hd": 1,
@@ -331,7 +325,6 @@ def test_saved_policy_validation_respects_custom_distributions(dataset):
     config["config_sha256"] = config_fingerprint(config)
     path.write_text(json.dumps(config))
     validated = validate_saved_dataset(dataset)
-    assert validated["effective_positive_policy"]["board"]["cell_size_distribution"]["custom"]["range"] == [19, 25]
     assert validated["effective_negative_policy"]["game_ui"]["game_zoom_weights"] == [[1.25, 1]]
 
 

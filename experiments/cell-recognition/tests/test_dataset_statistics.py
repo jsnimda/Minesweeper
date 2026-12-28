@@ -22,22 +22,20 @@ def test_pitch_bins(pitch, expected):
 def test_coverage_uses_actual_pitch_and_separate_board_cell_denominators(completed_dataset):
     root, _, first, _ = completed_dataset
     second = json.loads((root / 'train/000001/annotation.json').read_text())
-    # Change only diagnostic metadata to exercise both paths and different palette policies.
+    # Change only diagnostic metadata to exercise both resize outcomes and different palette policies.
     # Actual geometry of the second board remains fractional and unequal along x/y.
     first = deepcopy(first)
     first['provenance']['pitch_sampling']['requested_pitch'] = 49.
     first['provenance']['sampling']['games'][0]['appearance'].update(color_mode='dark', colorfulness='neutral')
     second['provenance']['sampling']['games'][0]['appearance'].update(color_mode='light', colorfulness='vibrant')
     second['provenance']['generation_mode'] = 'normal'
-    second['provenance']['pitch_sampling']['path'] = 'native'
     second['provenance']['capture_transform']['actual_scale'] = [1., 1.]
+    second['provenance']['capture_transform']['resize_factor'] = 1.
     stats = DatasetStatistics()
     for record in (first, second):
         stats.observe(_metadata(record))
     result = stats.summary(extraction_requested=False)
     boards, cells = result['board_distributions'], result['cell_distributions']
-    assert boards['pitch_path'] == {'scaled': 1, 'native': 1}
-    assert cells['pitch_path'] == {'scaled': 81, 'native': 30}
     assert cells['requested_pitch_bin'] == {'[48,64)': 81, '[16,24)': 30}
     assert cells['pitch_bin'] == cells['fitted_pitch_bin'] == {'[16,24)': 111}
     assert cells['generation_mode'] == {'balanced': 81, 'normal': 30}
@@ -90,7 +88,6 @@ def test_optional_palette_categories_do_not_break_metadata_accounting(records):
 def test_scaled_noop_preserves_old_report_projection(records):
     _, annotation = records
     annotation = deepcopy(annotation)
-    annotation['provenance']['pitch_sampling']['path'] = 'scaled'
     annotation['provenance']['capture_transform']['actual_scale'] = [1., 1.]
     stats = DatasetStatistics()
     stats.observe(_metadata(annotation))

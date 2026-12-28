@@ -82,7 +82,7 @@ def generate_source(rng, *, split, config, objective):
     try:
         prepared = prepare_scene(
             request,
-            capture_parameters=sampled["capture"],
+            capture_parameters=sampled["capture"], sampling_metadata=sampled["metadata"],
             minimum_cell_size=policy.board.min_effective_cell_size,
             minimum_fit_size=sampled_size or 12,
             native_budget=config.standalone_image_budget,

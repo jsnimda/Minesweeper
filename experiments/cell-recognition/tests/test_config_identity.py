@@ -21,7 +21,7 @@ def test_current_semantic_fingerprint_uses_only_generation_semantics():
     config = GenerationConfig(train=2, val=1, test=0, seed=42)
     snapshot = config.to_dict()
     semantic = {name: snapshot[name] for name in (
-        "train", "val", "test", "seed", "max_attempts", "standalone_source_budget", "sampling", "native_probability", "pitch_distribution",
+        "train", "val", "test", "seed", "max_attempts", "standalone_source_budget", "sampling",
         "normal_probability", "random_probability", "normal_gameplay", "normal_mine_density_range", "normal_use_standard_mine_counts",
     )}
     payload = json.dumps(semantic, sort_keys=True, separators=(",", ":"), allow_nan=False)

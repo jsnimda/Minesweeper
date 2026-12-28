@@ -28,3 +28,64 @@ def apply_scene_legibility(scene, metadata, capture_scale):
         apply_glyph_legibility(game["appearance"], sampled)
         if sampled["symbol_legibility_enabled"]:
             game["appearance"]["legibility_capture_scale"] = list(capture_scale)
+
+
+def ensure_native_size(game, sampled, *, rng, display_scale=1.):
+    """Keep the sampled appearance and try larger logical sizes within the native cap."""
+    from synthetic_scenes.minesweeper.geometry import drawing_scale, effective_cell_size
+    from synthetic_scenes.minesweeper.renderer import glyph_diagnostics
+    from synthetic_scenes.source_rejection import SourceRejected
+    from .board import resolution_cap, sample_native_size
+    from .constants.board import MIN_NATIVE_SIZE
+
+    appearance = game["appearance"]
+    zoom = drawing_scale(appearance["zoom"], display_scale)
+    cap = resolution_cap(game["rows"], game["columns"])
+    minimum = sampled["minimum_glyph_height"]
+    initial = appearance["cell_size"]
+    attempts = 0
+    # Apply zoom and display scaling before checking the native body.
+    candidates = [n for n in range(MIN_NATIVE_SIZE, cap + 1)
+                  if MIN_NATIVE_SIZE <= effective_cell_size(n, zoom) <= cap]
+    start = initial
+    if candidates and initial not in candidates:
+        start = sample_native_size(rng, cap, lower=candidates[0], upper=candidates[-1])
+    for logical in candidates:
+        if logical < start:
+            continue
+        size = effective_cell_size(logical, zoom)
+        if minimum is not None:
+            attempts += 1
+            try:
+                diagnostic = glyph_diagnostics(appearance, size, minimum)
+            except ValueError as exc:
+                if not str(exc).startswith(("No outline for required glyph", "Invalid outline bounds")):
+                    raise
+                error = SourceRejected(str(exc), reason="native_legibility")
+                error.glyph_checks = attempts
+                raise error from exc
+            if not diagnostic["minimum_met"]:
+                continue
+        appearance["cell_size"] = logical
+        sampled["native_size_adjustment"] = {"initial": initial, "glyph_checks": attempts}
+        if start != initial:
+            sampled["native_size_adjustment"]["zoom_adjusted"] = start
+        return
+    error = SourceRejected(f"No feasible native size from {initial} to {cap} for glyph height {minimum}",
+                           reason="native_legibility")
+    error.glyph_checks = attempts
+    raise error
+
+
+def validate_fitted_size(appearance, logical, minimum, *, cap, display_scale=1.):
+    from synthetic_scenes.minesweeper.geometry import drawing_scale, effective_cell_size
+    from synthetic_scenes.minesweeper.renderer import glyph_diagnostics
+    from synthetic_scenes.source_rejection import SourceRejected
+    from .constants.board import MIN_NATIVE_SIZE
+
+    size = effective_cell_size(logical, drawing_scale(appearance.get("zoom", 1.), display_scale))
+    if not MIN_NATIVE_SIZE <= size <= cap:
+        raise SourceRejected(f"Fitted native body {size}px outside {MIN_NATIVE_SIZE}–{cap}px",
+                             reason="native_legibility")
+    if minimum is not None and not glyph_diagnostics(appearance, size, minimum)["minimum_met"]:
+        raise SourceRejected("Fitted native glyph height below minimum", reason="native_legibility")

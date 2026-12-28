@@ -116,6 +116,30 @@ def _elevated_cell(canvas, x, y, size, ratio, opened):
         canvas.restore()
 
 
+def _fit_board_font(font_family, bold, size, font_scale, font_sx, font_sy, font_dx, font_dy,
+                    minimum_glyph_height, elevation, capture_scale):
+    from .legibility import fit_font, normalized_glyph_bounds
+    return fit_font(lambda pixels: font_for(font_family, pixels, bold),
+                    size=size, scale=font_scale, sx=font_sx, sy=font_sy,
+                    dx=font_dx, dy=font_dy, capture_scale=capture_scale, elevation=elevation,
+                    minimum_glyph_height=minimum_glyph_height,
+                    outline_bounds=normalized_glyph_bounds(font_family, bold))
+
+
+def glyph_diagnostics(appearance, size, minimum):
+    """Preflight the same resolved face and outline fit used by the renderer."""
+    style = appearance.get("style", defaults.STYLE)
+    face = resolve_font_defaults(style, font_family=appearance.get("font_family"),
+                                 bold=appearance.get("bold"), font_scale=appearance.get("font_scale"))
+    elevated = style == "microsoft" and appearance.get("microsoft_elevation", defaults.MICROSOFT_ELEVATION)
+    elevation = 1 - appearance.get("microsoft_elevation_ratio", defaults.MICROSOFT_ELEVATION_RATIO) if elevated else 1.
+    return _fit_board_font(
+        face["font_family"], face["bold"], size, face["font_scale"],
+        appearance.get("font_sx", defaults.FONT_SX), appearance.get("font_sy", defaults.FONT_SY),
+        appearance.get("font_dx", defaults.FONT_DX), appearance.get("font_dy", defaults.FONT_DY),
+        minimum, elevation, (1., 1.))[1]
+
+
 def render_board(
     game,
     *,
@@ -323,16 +347,14 @@ def render_board(
     font = font_for(font_family, size*font_scale, bold)
     legibility = {}
     if minimum_glyph_height is not None or legibility_capture_scale is not None:
-        from .legibility import fit_font, fit_symbol, normalized_glyph_bounds, validate_capture_scale
+        from .legibility import fit_symbol, validate_capture_scale
         capture_scale = (validate_capture_scale(legibility_capture_scale)
                          if legibility_capture_scale is not None else (1., 1.))
         elevation = 1 - microsoft_elevation_ratio if style == 'microsoft' and microsoft_elevation else 1.
     if minimum_glyph_height is not None:
-        font, font_record = fit_font(lambda pixels: font_for(font_family, pixels, bold),
-                                     size=size, scale=font_scale, sx=font_sx, sy=font_sy,
-                                     dx=font_dx, dy=font_dy, capture_scale=capture_scale, elevation=elevation,
-                                     minimum_glyph_height=minimum_glyph_height,
-                                     outline_bounds=normalized_glyph_bounds(font_family, bold))
+        font, font_record = _fit_board_font(
+            font_family, bold, size, font_scale, font_sx, font_sy, font_dx, font_dy,
+            minimum_glyph_height, elevation, capture_scale)
         legibility['font'] = font_record
     if legibility_capture_scale is not None:
         for kind in ('flag', 'mine'):

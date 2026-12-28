@@ -141,17 +141,12 @@ assert BoardDataset(sys.argv[1], "train")[0].extract().extraction.valid.all()
     subprocess.run([sys.executable, '-c', script, str(tmp_path)], check=True)
 
 
-@pytest.mark.parametrize('probability,allowed', [(0., True), (.5, True), (1., False)])
-def test_saved_pitch_path_probability(record_v5, probability, allowed):
-    manifest, annotation = record_v5
-    manifest['generation_config']['native_probability'] = probability
-    manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
-    annotation['config_sha256'] = manifest['config_sha256']
-    if allowed:
-        validate_annotation(annotation, manifest=manifest)
-    else:
-        with pytest.raises(ValueError, match='Pitch path disabled'):
-            validate_annotation(annotation, manifest=manifest)
+def test_saved_target_pitch_policy(record_v5):
+    manifest, _ = record_v5
+    data = manifest["generation_config"]
+    data["sampling"]["board"]["target_pitch"] = False
+    with pytest.raises(ValueError, match="target pitch"):
+        SavedGenerationConfig(data)
 
 
 @pytest.mark.parametrize("domain,field", [
@@ -174,7 +169,6 @@ def test_saved_generation_config_accepts_explicit_current_options(record_v5):
     policy = data["sampling"]
     policy["board"]["min_effective_cell_size"] = None
     policy["board"]["use_standard_mine_counts"] = False
-    policy["board"]["cell_size_weights_by_longest_dimension"] = None
     policy["gameplay"]["generation_mode"] = "balanced"
     policy["gameplay"]["question_mark_probability"] = 0
     policy["capture"]["resize_probability"] = 0
@@ -191,23 +185,21 @@ def test_saved_capture_rejects_invalid_probability(record_v5, probability):
         SavedGenerationConfig(manifest['generation_config'])
 
 
-def test_saved_policy_rejects_conditional_source_sizes(record_v5):
+def test_saved_policy_rejects_modified_resolution(record_v5):
     manifest, _ = record_v5
-    from synthetic_scenes.sampling.policy import SamplingPolicy
-    data = manifest['generation_config']
-    data['sampling']['board']['cell_size_weights_by_longest_dimension'] = (
-        SamplingPolicy().board.to_dict()['cell_size_weights_by_longest_dimension'])
-    with pytest.raises(ValueError, match='conditional'):
+    data = manifest["generation_config"]
+    data["sampling"]["board"]["resolution"]["native_minimum"] = 8
+    with pytest.raises(ValueError, match="target pitch"):
         SavedGenerationConfig(data)
 
 
 def test_legibility_metadata_checked_without_rendering(record_v5):
     manifest, annotation = record_v5
-    del manifest['generation_config']['sampling']['legibility']
-    manifest['generation_config']['enforce_symbol_legibility'] = True
+    manifest['generation_config']['sampling']['legibility']['probability'] = 1.
     manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
     annotation['config_sha256'] = manifest['config_sha256']
     provenance = annotation['provenance']
+    provenance['sampling']['games'][0]['symbol_legibility_enabled'] = True
     scale = provenance['capture_transform']['actual_scale']
     for name in ('fitted_scene', 'resolved_scene'):
         provenance[name]['windows'][0]['content']['appearance']['legibility_capture_scale'] = scale
@@ -219,6 +211,9 @@ def test_legibility_metadata_checked_without_rendering(record_v5):
                    minimum_dimensions=[3., 5.] if kind != 'mine' else [5., 5.],
                    minimum_met=True, within_safe_extent=True)
         for kind in ('font', 'flag', 'mine')}
+    font = params['symbol_legibility']['font']
+    del font['minimum_dimensions']
+    font.update(minimum_glyph_height=5., sampled_scale=.72, effective_scale=.72)
     validate_annotation(annotation, manifest=manifest)
     for key, value in [('minimum_met', False), ('effective_scale', 2.), ('final_dimensions', [1., 1.]), ('multiplier', .5)]:
         bad = deepcopy(annotation)
@@ -274,3 +269,21 @@ def test_active_request_won_realized_roundtrip_and_statistics(record_v5):
     restored['source']['status'] = 'lost'
     with pytest.raises(ValueError, match='game request disagrees'):
         validate_annotation(restored, manifest=manifest)
+
+
+def test_previous_export_remains_readable(record_v5):
+    manifest, annotation = record_v5
+    manifest["provenance"]["generator_revision"] = "cell-recognition-board-export-v7"
+    data = manifest["generation_config"]
+    data.update(native_probability=.5, pitch_distribution=[[16, 24, 1]])
+    board = data["sampling"]["board"]
+    del board["resolution"], board["target_pitch"]
+    board["cell_size_distribution"] = {"small": {"range": [8, 19], "weight": 1}}
+    provenance = annotation["provenance"]
+    provenance["sampling"]["games"][0]["board"]["cell_size_category"] = "small"
+    provenance["pitch_sampling"]["path"] = "scaled"
+    manifest["config_sha256"] = annotation["config_sha256"] = config_fingerprint(_Snapshot(data))
+    validate_annotation(annotation, manifest=manifest)
+    provenance["pitch_sampling"]["path"] = "native"
+    with pytest.raises(ValueError, match="unit scale"):
+        validate_annotation(annotation, manifest=manifest)

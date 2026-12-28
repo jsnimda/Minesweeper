@@ -27,7 +27,7 @@ def test_board_limits_identity_and_reproducibility():
     assert first == sample_board(Random(4), board_count=4, policy=policy, min_dimension=9, max_dimension=20)
     assert first["branch"] == "variable" and 9 <= first["rows"] <= first["columns"] <= 20
     assert 0 < first["mine_count"] < first["rows"] * first["columns"]
-    assert first["cell_size_category"] in policy.cell_size_distribution
+    assert 10 <= first["cell_size"] <= 64
     with pytest.raises(ValueError):
         sample_dimensions(Random(1), board_count=4, policy=policy, min_dimension=31)
     assert sample_mine_count(Random(1), rows=9, columns=9, branch="beginner", policy=policy) == 10
@@ -166,7 +166,7 @@ def test_balanced_marker_settings_do_not_change_random_state():
 def test_default_dimension_distribution_and_density():
     assert BOARD_DIMENSION_DISTRIBUTION == {
         "small": {
-            "weight": 40,
+            "weight": 35,
             "range": (5, 19),
         },
         "normal": {
@@ -174,11 +174,11 @@ def test_default_dimension_distribution_and_density():
             "range": (20, 39),
         },
         "large": {
-            "weight": 20,
+            "weight": 15,
             "range": (40, 69),
         },
         "extra_large": {
-            "weight": 5,
+            "weight": 15,
             "range": (70, 100),
         },
     }
@@ -233,7 +233,7 @@ def test_truncated_category_weights_and_aspect_feasibility(monkeypatch):
     )
     result = sample_dimensions(Random(3), board_count=1, policy=policy, min_dimension=10, max_dimension=25)
     assert calls[1] == {(1.0, 1.0): 1}
-    assert calls[2] == pytest.approx({"small": 40 * 10 / 15, "normal": 35 * 6 / 20})
+    assert calls[2] == pytest.approx({"small": 35 * 10 / 15, "normal": 35 * 6 / 20})
     assert 10 <= result["rows"] <= result["columns"] <= 25
 
 

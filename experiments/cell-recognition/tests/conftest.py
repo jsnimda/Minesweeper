@@ -19,7 +19,7 @@ from cell_recognition.labels import encode_cell_targets
 
 
 def disabled_legibility_policy():
-    return replace(default_sampling_policy(), legibility=LegibilityPolicy(0.))
+    return replace(default_sampling_policy(), legibility=LegibilityPolicy(0., "extended"))
 
 
 @pytest.fixture
@@ -48,27 +48,30 @@ def record_v5():
         "style_parameters": {
             "pitch": 20, "pitch_x": 20, "pitch_y": 20, "gap": 2, "cell_size": 18,
             "base_cell_size": 18, "cell_width": 18, "cell_height": 18, "zoom": 1.,
+            "symbol_legibility": {"font": {"minimum_glyph_height": 5., "sampled_scale": .72,
+                "effective_scale": .72, "multiplier": 1., "native_dimensions": [6., 9.],
+                "final_dimensions": [6., 9.], "minimum_met": True, "within_safe_extent": True}},
             "font_family": "Arial", "font_scale": .72, "bold": True,
             "mine_variant": "classic", "digit_palette": ["#012345"] * 8,
         },
     }
     game = {"rows": 9, "columns": 9, "mine_count": 16, "status": "active", "progress": .8,
             "elapsed_seconds": 7, "generation_mode": "balanced", "seed": 12,
-            "appearance": {"style": "microsoft", "theme": "default", "cell_size": 18, "zoom": 1.}}
+            "appearance": {"style": "microsoft", "theme": "default", "cell_size": 18, "zoom": 1., "minimum_glyph_height": 5.}}
     scene = {"mode": "grid", "seed": 11, "layout_seed": 13,
              "windows": [{"type": "minesweeper", "content": game}]}
     factor = 187 / 180
     capture = {"resize_factor": factor, "brightness": 1., "contrast": 1., "blur": 0.,
                "jpeg_quality": None, "resampling": "LANCZOS"}
     sampling = {"games": [{"board": {"branch": "beginner", "rows": 9, "columns": 9, "mine_count": 16,
-                                    "aspect_ratio": None, "cell_size_category": "small", "cell_size": 18},
+                                    "aspect_ratio": None, "cell_size": 18},
                            "gameplay_category": "late", "generation_mode": "balanced",
-                           "appearance": {"appearance_mode": "mixed"}, "symbol_legibility_enabled": False}], "capture": capture}
+                           "appearance": {"appearance_mode": "mixed"}, "minimum_glyph_height": 5., "symbol_legibility_enabled": False}], "capture": capture}
     provenance = {"attempt_seed": f"{config.seed}:train:0:0:scene", "requested_scene": scene,
                   "fitted_scene": scene, "resolved_scene": scene | {"layout": [{"index": 0, "cell_size": 18, "content_size": [178, 178]}]},
                   "sampling": sampling, "capture_transform": capture | {"actual_scale": [factor, factor]},
                   "native_size": [178, 178], "final_pitch": [20 * factor, 20 * factor],
-                  "pitch_sampling": {"path": "scaled", "requested_pitch": 20 * factor},
+                  "pitch_sampling": {"requested_pitch": 20 * factor},
                   "requested_progress": .8, "realized_progress": 1/65}
     annotation = build_annotation(SimpleNamespace(size=(187, 187)), {"boards": [board]}, provenance,
                                   split="train", sample_id="000000", config_sha256=digest, attempt=0)
@@ -120,23 +123,23 @@ def completed_dataset(tmp_path, records):
     }
     game = {"rows": rows, "columns": columns, "mine_count": mines, "status": "active",
             "progress": .8, "elapsed_seconds": 7, "generation_mode": "balanced", "seed": 22,
-            "appearance": {"style": "microsoft", "theme": "default", "cell_size": 18, "zoom": 1.}}
+            "appearance": {"style": "microsoft", "theme": "default", "cell_size": 18, "zoom": 1., "minimum_glyph_height": 5.}}
     scene = {"mode": "grid", "seed": 21, "layout_seed": 23,
              "windows": [{"type": "minesweeper", "content": game}]}
     capture = {"resize_factor": factor, "brightness": 1., "contrast": 1., "blur": 0.,
                "jpeg_quality": None, "resampling": "LANCZOS"}
     sampling = {"games": [{"board": {"branch": "variable", "rows": rows, "columns": columns,
                                     "mine_count": mines, "aspect_ratio": 1.2,
-                                    "cell_size_category": "small", "cell_size": 18},
+                                    "cell_size": 18},
                            "gameplay_category": "late", "generation_mode": "balanced",
-                           "appearance": {"appearance_mode": "mixed"}, "symbol_legibility_enabled": False}], "capture": capture}
+                           "appearance": {"appearance_mode": "mixed"}, "minimum_glyph_height": 5., "symbol_legibility_enabled": False}], "capture": capture}
     provenance = {"attempt_seed": f"{config.seed}:train:1:0:scene",
                   "requested_scene": scene, "fitted_scene": scene,
                   "resolved_scene": scene | {"layout": [{"index": 0, "cell_size": 18,
                                                          "content_size": [native_width, native_height]}]},
                   "sampling": sampling, "capture_transform": capture | {"actual_scale": [x_scale, y_scale]},
                   "native_size": [native_width, native_height], "final_pitch": [20 * x_scale, 20 * y_scale],
-                  "pitch_sampling": {"path": "scaled", "requested_pitch": 20 * factor},
+                  "pitch_sampling": {"requested_pitch": 20 * factor},
                   "requested_progress": .8, "realized_progress": 1 / (rows * columns - mines)}
     second = build_annotation(SimpleNamespace(size=(width, height)), {"boards": [board]}, provenance,
                               split="train", sample_id="000001", config_sha256=digest, attempt=0)

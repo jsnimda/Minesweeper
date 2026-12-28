@@ -121,7 +121,7 @@ def test_lost_game_question_mark_accounting(records, set_targets):
     (("provenance", "visible_question_marks"), 0, "visible counts or realized progress"),
     (("provenance", "realized_progress"), .2, "visible counts or realized progress"),
     (("provenance", "sampling", "games", 0, "gameplay_category"), "finished", "finished category requires"),
-    (("provenance", "sampling", "games", 0, "board", "cell_size_category"), "normal", "sampled cell size outside policy"),
+    (("provenance", "sampling", "games", 0, "board", "cell_size"), 9, "sampled cell size outside policy"),
     (("provenance", "final_pitch"), [1, 1], "final_pitch disagrees"),
 ])
 def test_invalid_board_annotations(records, path, value, message):
