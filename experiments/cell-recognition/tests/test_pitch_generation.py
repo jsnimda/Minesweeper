@@ -57,15 +57,19 @@ def test_schema_preserves_odd_gap_full_edges(record_v5):
     manifest, annotation = deepcopy(record_v5)
     source, p = annotation['source'], annotation['provenance']
     params = source['rendering']['style_parameters']
+    factor = 187/181
+    font = params['symbol_legibility']['font']
+    font['final_dimensions'] = [value * factor for value in font['native_dimensions']]
     params.update(gap=1, cell_size=19, base_cell_size=19, cell_width=19, cell_height=19)
     source['rendering']['native_size'] = [179, 179]
-    factor = 187/181
     for key in ('x_edges', 'y_edges'):
         source[key] = lattice_edges(9, 20, 1, factor)
     for key in ('requested_scene', 'fitted_scene', 'resolved_scene'):
         p[key]['windows'][0]['content']['appearance']['cell_size'] = 19
     p['resolved_scene']['layout'][0].update(cell_size=19, content_size=[179, 179])
     p['sampling']['games'][0]['board']['cell_size'] = 19
+    for key in ('fitted_scene', 'resolved_scene'):
+        p[key]['windows'][0]['content']['appearance']['legibility_capture_scale'] = [factor, factor]
     p['capture_transform'].update(resize_factor=factor, actual_scale=[factor, factor])
     p['sampling']['capture']['resize_factor'] = factor
     p['pitch_sampling']['requested_pitch'] = 20*factor

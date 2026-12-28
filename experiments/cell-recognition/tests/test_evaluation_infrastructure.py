@@ -292,7 +292,7 @@ def test_adaptive_saved_evaluation_and_gallery(experiment_config, tmp_path, monk
 
     config = _adaptive_config(experiment_config, extraction_method=method, cell_budget=2048)
     training_root = Path(config.dataset_root)
-    _rewrite_resolution(training_root, '000001', body=18, path='scaled', requested=13.68)
+    _rewrite_resolution(training_root, '000001', body=18, requested=13.68)
     run_experiment(config, progress=None)
 
     root = tmp_path / 'evaluation-data'

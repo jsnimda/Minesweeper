@@ -138,7 +138,7 @@ def test_sampling_and_extraction(experiment_config, monkeypatch):
 
 def test_mixed_resolution_loader(completed_dataset):
     root = completed_dataset[0]
-    _rewrite_resolution(root, "000001", body=18, path="scaled", requested=13.68)
+    _rewrite_resolution(root, "000001", body=18, requested=13.68)
     config = ContentConfig(root, root.parent / "run")
     loader = make_content_loader(dataset.BoardDataset(root, "train"), config)
     assert [prepare_native_batch(batch, "cpu").images.shape[-1] for batch in loader] == [21, 14]

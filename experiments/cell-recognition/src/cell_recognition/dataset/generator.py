@@ -14,6 +14,7 @@ from .generation_report import GenerationReport
 from .constants import SPLITS
 from .schema import (EVALUATION_POLICY, SCHEMA_VERSION, GENERATOR_REVISION, config_fingerprint,
                      label_contract, validate_annotation, validate_manifest, build_annotation)
+from synthetic_scenes.color.palette import SearchExhausted
 from synthetic_scenes.source_rejection import SourceRejected
 from .source import generate_source
 
@@ -64,8 +65,9 @@ def _generate_one(task, *, root, config, manifest):
                 owner = excluded.get(annotation['source']['board_id'])
                 if owner is not None:
                     raise SourceRejected(f'Minefield already belongs to {owner}', reason='cross_split_board')
-            except SourceRejected as exc:
-                reasons[exc.reason] += 1
+            except (SourceRejected, SearchExhausted) as exc:
+                reason = exc.reason if isinstance(exc, SourceRejected) else 'palette_search_exhausted'
+                reasons[reason] += 1
                 last_detail = str(exc)
                 continue
             validate_annotation(annotation, manifest=manifest)

@@ -1,6 +1,7 @@
 """Contracts for the next cell dataset configuration and shared board policy."""
 import json
 from random import Random
+from dataclasses import replace
 
 import pytest
 
@@ -110,7 +111,6 @@ def test_density_sampling_draw_and_bounds():
 
 
 def test_shared_legibility_policy_default_and_roundtrip():
-    from dataclasses import replace
     from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
     from cell_recognition.dataset.schema import config_fingerprint
 
@@ -133,3 +133,88 @@ def test_generation_config_rejects_ordinary_resize_with_target_pitch():
     data["sampling"]["capture"]["resize_probability"] = .5
     with pytest.raises(ValueError, match="disabled ordinary resizing"):
         GenerationConfig.from_dict(data)
+
+
+@pytest.mark.parametrize("name", ["safe", "extended"])
+def test_policy_resolution_and_split_eligibility(name):
+    from synthetic_scenes.sampling.appearance.font import sample_font_face
+    from synthetic_scenes.sampling.appearance.mine import sample_mine
+    from synthetic_scenes.sampling.constants.appearance.font import FONT_POOL_ELIGIBILITY, pool_families
+    from synthetic_scenes.sampling.policies.appearance.policy import AppearancePolicy
+    from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
+    from cell_recognition.dataset.constants import PRESETS
+    from cell_recognition.dataset.schema import SavedGenerationConfig
+
+    for size, counts in PRESETS.items():
+        config = preset(size, policy=name)
+        assert (config.train, config.val, config.test) == counts
+        assert config.policy == name
+        assert GenerationConfig.from_dict(config.to_dict()) == config
+        SavedGenerationConfig(config.to_dict())
+    sampling = config.sampling
+    assert sampling.appearance == getattr(AppearancePolicy, name)()
+    assert sampling.legibility == getattr(LegibilityPolicy, name)()
+    assert sampling.board == getattr(BoardPolicy, name)(target_pitch=True, min_effective_cell_size=None)
+    assert sampling.capture == default_sampling_policy().capture
+    font = sampling.appearance.font
+    for split, pool in zip(("train", "val", "test"), ("training", "validation", "test"), strict=True):
+        for category, weight in font.font_category_weights.items():
+            if weight:
+                families = {family for group in FONT_POOL_ELIGIBILITY[pool]
+                            for family in pool_families(group, category)}
+                selected = replace(font, font_category_weights={category: 1})
+                family, _ = sample_font_face(Random(42), split=split, policy=selected)
+                assert family in families
+    mine = sampling.appearance.mine
+    assert bool(mine.mine_design_weights["asterisk"]) == (name == "extended")
+    for design, weight in mine.mine_design_weights.items():
+        if weight:
+            selected = replace(mine, mine_design_weights={design: 1})
+            assert sample_mine(Random(42), style="classic", mode="mixed", policy=selected)["mine_design"] == design
+
+
+@pytest.mark.parametrize("name,other", [("safe", "extended"), ("extended", "safe")])
+def test_named_policy_requires_matching_sampling(name, other):
+    config = GenerationConfig(policy=name)
+    assert config.sampling == default_sampling_policy(name)
+    snapshot = json.loads(json.dumps(config.to_dict()))
+    assert snapshot["policy"] == name
+    assert GenerationConfig.from_dict(snapshot) == config
+    assert GenerationConfig(policy=name, sampling=config.sampling) == config
+    assert preset("smoke", policy=name, sampling=config.sampling).policy == name
+
+    conflicting = default_sampling_policy(other)
+    with pytest.raises(ValueError, match="does not match"):
+        GenerationConfig(policy=name, sampling=conflicting)
+    with pytest.raises(ValueError, match="does not match"):
+        preset("smoke", policy=name, sampling=conflicting)
+    with pytest.raises(ValueError, match="does not match"):
+        GenerationConfig.from_dict({**snapshot, "sampling": conflicting.to_dict()})
+
+
+def test_custom_sampling_is_unlabeled_unless_explicitly_named():
+    assert preset("smoke").policy == "extended"
+    safe = default_sampling_policy("safe")
+    custom = replace(safe, board=replace(safe.board, board_size_weights={"beginner": 1}))
+    for config in (GenerationConfig(sampling=custom), preset("smoke", sampling=custom)):
+        assert config.policy is None
+        snapshot = config.to_dict()
+        assert "policy" not in snapshot
+        assert snapshot["sampling"] == custom.to_dict()
+        assert GenerationConfig.from_dict(snapshot) == config
+    with pytest.raises(ValueError, match="does not match"):
+        preset("smoke", policy="safe", sampling=custom)
+    with pytest.raises(ValueError, match="Unknown sampling policy"):
+        preset("smoke", policy="unknown", sampling=custom)
+
+
+def test_saved_snapshot_is_independent_of_current_defaults(monkeypatch):
+    from cell_recognition.dataset import generation_config
+    from cell_recognition.dataset.schema import SavedGenerationConfig
+
+    snapshot = GenerationConfig(policy="safe").to_dict()
+    historical = {key: value for key, value in snapshot.items() if key != "policy"}
+    changed = default_sampling_policy("extended")
+    monkeypatch.setattr(generation_config, "default_sampling_policy", lambda policy: changed)
+    for saved in (snapshot, historical):
+        assert SavedGenerationConfig(saved).to_dict() == saved

@@ -18,7 +18,7 @@ import torch
 
 from .checkpoints import LoadedModel, REFERENCE_EXTRACTOR, TORCH_EXTRACTOR
 from .data.board import rgb_cells_to_tensor
-from .dataset.pitch import extraction_size
+from .dataset.schema import extraction_size
 from .decoding import decode_visible
 from .extraction import _Selection, _edges, extract_cells
 from .labels import CONTENT_CLASSES, SURFACE_CLASSES, VISIBLE_CLASSES

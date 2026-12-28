@@ -477,7 +477,9 @@ class SavedGenerationConfig:
             nested_weights = 'gameplay_mode_weights' in data['sampling']['gameplay']
             if nested_weights and 'gameplay_mode_weights' in data:
                 raise ValueError('Duplicate gameplay_mode_weights')
-            _fields(data, common if nested_weights else common + ' gameplay_mode_weights', 'generation_config')
+            _fields(data, common if nested_weights else common + ' gameplay_mode_weights', 'generation_config', optional=('policy',))
+            if 'policy' in data and data['policy'] not in ('safe', 'extended'):
+                raise ValueError('Unknown sampling policy')
             owner = data['sampling']['gameplay'] if nested_weights else data
             weights = owner['gameplay_mode_weights']
             self.gameplay_mode_weights = deepcopy(weights)

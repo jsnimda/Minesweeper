@@ -61,6 +61,15 @@ def test_invalid_arguments(args):
     assert error.value.code == 2
 
 
+@pytest.mark.parametrize("policy", ["safe", "extended"])
+def test_generation_policy(tmp_path, monkeypatch, policy):
+    monkeypatch.setattr(cli, 'DATASETS_DIR', tmp_path)
+    generate = Mock(return_value={'totals': {'exported_boards': 64}})
+    monkeypatch.setitem(sys.modules, 'cell_recognition.dataset.generator', SimpleNamespace(generate_dataset=generate))
+    cli.main(['generate', '--policy', policy])
+    assert generate.call_args.args[1].policy == policy
+
+
 def test_generation_forwards_preset_and_overrides(tmp_path, monkeypatch):
     monkeypatch.setattr(cli, 'DATASETS_DIR', tmp_path)
     generate = Mock(return_value={'totals': {'exported_boards': 6}})

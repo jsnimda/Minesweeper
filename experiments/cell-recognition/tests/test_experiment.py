@@ -870,7 +870,7 @@ def test_adaptive_train_checkpoint_resume(experiment_config, monkeypatch, method
     from test_adaptive_data import _rewrite_resolution
 
     root = Path(experiment_config.dataset_root)
-    _rewrite_resolution(root, '000001', body=18, path='scaled', requested=13.68)
+    _rewrite_resolution(root, '000001', body=18, requested=13.68)
     config = _adaptive_config(experiment_config, extraction_method=method, cell_budget=2048,
                               scheduler='cosine', cosine_t_max=2, context_aggregation='min_max')
     calls, options = [], []

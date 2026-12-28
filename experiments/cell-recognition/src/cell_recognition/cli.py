@@ -44,6 +44,7 @@ def build_parser():
     commands = parser.add_subparsers(dest="command", required=True)
     generate = commands.add_parser("generate", help="Generate a new synthetic board dataset")
     generate.add_argument("--preset", choices=tuple(PRESETS), default="smoke")
+    generate.add_argument("--policy", choices=("safe", "extended"), default="extended")
     generate.add_argument("--dataset-name", type=directory_name, help="Destination name (default: preset)")
     for split in SPLITS:
         generate.add_argument(f"--{split}", type=nonnegative)
@@ -112,7 +113,7 @@ def run_generate(args):
     destination = DATASETS_DIR / (args.dataset_name or args.preset)
     if destination.exists() or destination.is_symlink():
         raise FileExistsError(f"Destination already exists: {destination}")
-    config = preset(args.preset, **_overrides(args, (*SPLITS, "seed")), workers=args.workers,
+    config = preset(args.preset, policy=args.policy, **_overrides(args, (*SPLITS, "seed")), workers=args.workers,
                     png_compression=args.png_compression, max_attempts=args.max_attempts, progress=args.progress)
     if args.normal_weight is not None or args.random_weight is not None:
         from dataclasses import replace

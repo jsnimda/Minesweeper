@@ -14,19 +14,20 @@ from cell_recognition.dataset.schema import (SavedGenerationConfig, build_annota
 from cell_recognition.dataset.source import generate_source
 
 
-def config_for(style='classic', weights=None):
-    config = GenerationConfig(train=2, val=1, test=0, progress=False)
+def config_for(style='classic', weights=None, policy_name="extended"):
+    config = GenerationConfig(policy=policy_name, train=2, val=1, test=0, progress=False)
     policy = config.sampling
     appearance = replace(policy.appearance, style=replace(policy.appearance.style,
                          board_style_weights={style: 1}, appearance_mode_weights={'default': 1}))
     board = replace(policy.board, board_size_weights={'beginner': 1})
-    return replace(config, gameplay_mode_weights=weights or {'random': 1},
+    return replace(config, policy=None, gameplay_mode_weights=weights or {'random': 1},
                    sampling=replace(policy, appearance=appearance, board=board))
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
-def test_source_and_annotation_roundtrip(style):
-    config = config_for(style)
+@pytest.mark.parametrize("policy", ["safe", "extended"])
+def test_source_and_annotation_roundtrip(style, policy):
+    config = config_for(style, policy_name=policy)
     image, annotations, p = generate_source(split='train', index=0, attempt=0, config=config)
     second, other, other_p = generate_source(split='train', index=0, attempt=0, config=config)
     assert image.tobytes() == second.tobytes() and annotations == other and p == other_p
@@ -38,7 +39,8 @@ def test_source_and_annotation_roundtrip(style):
                         source_pitch(annotation['source']), SavedGenerationConfig(config.to_dict()))
     sampled = annotation['provenance']['sampling']['games'][0]
     assert 'symbol_legibility_enabled' not in sampled
-    assert sampled['min_flag_size'] == [3, 5] and sampled['min_mine_size'] == [5, 5]
+    assert sampled['min_flag_size'] == list(config.sampling.legibility.min_flag_size)
+    assert sampled['min_mine_size'] == list(config.sampling.legibility.min_mine_size)
     for key in ('min_flag_size', 'min_mine_size'):
         bad = deepcopy(annotation)
         bad['provenance']['sampling']['games'][0][key][0] += 1
@@ -115,3 +117,23 @@ def test_duplicate_visual_identity_is_rejected_across_splits(tmp_path, monkeypat
     config = replace(config_for(), train=1, val=1, max_attempts=2)
     with pytest.raises(GenerationExhaustedError, match='cross_split_board'):
         generate_dataset(tmp_path / 'duplicates', config)
+
+
+@pytest.mark.parametrize("policy", ["safe", "extended"])
+def test_policy_export_repeatability(tmp_path, policy):
+    from cell_recognition.dataset.generation_config import preset
+
+    config = preset("smoke", policy=policy, train=2, val=1, test=1, workers=1, progress=False)
+    exports = []
+    for run in ("first", "second"):
+        root = tmp_path / run / "sample"
+        root.parent.mkdir()
+        generate_dataset(root, config)
+        assert validate_dataset(root, level="extraction")["valid"]
+        for split in ("train", "val", "test"):
+            dataset = BoardDataset(root, split)
+            assert len(dataset) == getattr(config, split)
+            assert dataset.manifest["generation_config"]["policy"] == policy
+        exports.append({path.relative_to(root): path.read_bytes()
+                        for path in root.glob("*/*/*") if path.is_file()})
+    assert exports[0] and exports[0] == exports[1]

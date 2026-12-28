@@ -33,14 +33,23 @@ def execute(cell, scope):
     exec(compile(''.join(cell['source']), '<generation notebook>', 'exec'), scope)
 
 
-def test_notebook_configuration_and_saved_historical_probabilities(tmp_path):
+@pytest.mark.parametrize("policy", ["safe", "extended"])
+def test_notebook_configuration_and_saved_historical_probabilities(tmp_path, policy):
     tables = []
     scope = {'os': os, 'DATASETS': tmp_path, 'GenerationConfig': GenerationConfig,
-             'default_sampling_policy': default_sampling_policy, 'config_fingerprint': config_fingerprint,
+             'config_fingerprint': config_fingerprint,
              'json': json, 'percent': lambda x: f'{x:.1%}',
              'show_table': lambda headers, rows, **kwargs: tables.append((kwargs.get('title'), rows))}
-    execute(cells()[5], scope)
+    cell = cells()[5]
+    assert 'POLICY = "safe"\n' in cell["source"]
+    if policy == "extended":
+        cell["source"] = [line.replace('POLICY = "safe"', 'POLICY = "extended"') for line in cell["source"]]
+    execute(cell, scope)
     config = scope['config']
+    assert config.policy == policy
+    assert config.sampling == default_sampling_policy(policy)
+    assert scope["SAMPLING"] is config.sampling
+    assert scope["destination"] == tmp_path / f"smoke_{policy}"
     assert config.sampling.gameplay == GenerationConfig().sampling.gameplay
     assert dict(tables[-1][1]) == {'normal': '50.0%', 'random': '50.0%'}
 

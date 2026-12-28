@@ -87,7 +87,7 @@ def test_schema5_requires_opened_surfaces_and_checks_targets(records, set_target
         validate_annotation(annotation, manifest=manifest)
 
 
-def test_lost_game_question_mark_accounting(records, set_targets):
+def test_lost_game_rejects_visible_question_marks(records, set_targets):
     manifest, annotation = records
     source, provenance = annotation["source"], annotation["provenance"]
     source["status"] = "lost"
@@ -97,11 +97,7 @@ def test_lost_game_question_mark_accounting(records, set_targets):
     for name in ("requested_scene", "fitted_scene", "resolved_scene"):
         provenance[name]["windows"][0]["content"]["status"] = "lost"
     set_targets(annotation)
-    validate_annotation(annotation, manifest=manifest)
-    assert provenance["visible_question_marks"] == 1
-    assert annotation["targets"]["content"][0][2] == 10
-    provenance["visible_question_marks"] = 0
-    with pytest.raises(ValueError, match="visible counts or realized progress"):
+    with pytest.raises(ValueError, match="question marks require an active game"):
         validate_annotation(annotation, manifest=manifest)
 
 
@@ -200,6 +196,8 @@ def test_mixed_integer_and_boolean_state_labels_are_rejected(records):
 def test_flag_on_mine_schema_roundtrip_and_flag_accounting(records, set_targets):
     manifest, annotation = records
     source, provenance = annotation['source'], annotation['provenance']
+    source['cell_states'][0][2] = 9
+    provenance['visible_question_marks'] = 0
     source['status'] = 'lost'
     source['rendering'].update(style='windows7', renderer='windows7_hd', theme='blue')
     source['cell_states'][0][1] = 15
