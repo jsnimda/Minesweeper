@@ -107,7 +107,7 @@ def test_shadows_stay_inside_sphere(body):
     surface = skia.Surface(512, 512)
     canvas = surface.getCanvas()
     canvas.clear(0)
-    metal._draw_sphere(canvas, body)
+    metal._draw_sphere(canvas, None if body is None else metal._tones(body))
     before = surface.makeImageSnapshot().toarray()
     metal._draw_shadows(canvas, contacts=False)
     cast = surface.makeImageSnapshot().toarray()
@@ -118,3 +118,27 @@ def test_shadows_stay_inside_sphere(body):
     assert (complete[outside] == before[outside]).all()
     assert (cast != before).any()
     assert (complete != cast).any()
+
+
+@pytest.mark.parametrize("body", ["#000000", "#ffffff", "#ff00ff", "#476890"])
+def test_gradient_tones(body):
+    rgb = bytes.fromhex(body[1:])
+    for value, color in metal._tones(body).items():
+        expected = [
+            round(v * value / 146) if value <= 146 else round(v + (255-v)*(value-146)/109)
+            for v in rgb
+        ]
+        assert color == skia.ColorSetRGB(*expected)
+
+
+def test_only_invariant_paints_are_shared():
+    tones = metal._tones("#476890")
+    for cone, neutral in metal._NEUTRAL.items():
+        first = metal._cone_paints(cone, tones)
+        second = metal._cone_paints(cone, tones)
+        assert first[0] is not second[0]
+        assert first[1:] == second[1:] == neutral[1:]
+    first = metal._sphere_paints(tones)
+    second = metal._sphere_paints(tones)
+    assert first[0] is not second[0]
+    assert first[1:] == second[1:] == metal._SPHERE[1:]

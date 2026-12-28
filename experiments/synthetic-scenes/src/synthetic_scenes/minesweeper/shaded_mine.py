@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 from math import atan2, cos, degrees, radians, sin, sqrt
 
+import numpy as np
 import skia
 
 BODY_CENTER = (253, 250)
@@ -100,43 +101,28 @@ def silhouette(cone):
     return path
 
 
-def _tone(value, body):
-    if body is None:
-        return skia.ColorSetRGB(value, value, value)
-    # Interpolate through the selected midtone, retaining both tonal endpoints.
-    channels = bytes.fromhex(body.lstrip('#'))
-    if value <= 146:
-        return skia.ColorSetRGB(*(round(v*value/146) for v in channels))
-    return skia.ColorSetRGB(*(round(v + (255-v)*(value-146)/109) for v in channels))
-
-
 def _paint(shader):
     return skia.Paint(Shader=shader, AntiAlias=True)
 
 
-def _cone_paints(cone, body):
+def _cone_gradient(cone):
     x, y = cone.tip
     axis = 0 if cone.absolute_angles else degrees(atan2(cone.center[1]-y, cone.center[0]-x))
     angles, values = zip(*cone.bands)
     start = angles[0]
     stops = [(a-start)/360 for a in angles]
-    colors = [_tone(v, body) for v in values]
     if stops[-1] < 1:
         stops.append(1.)
-        colors.append(colors[0])
-    sweep = skia.GradientShader.MakeSweep(
-        x, y, colors, stops, localMatrix=skia.Matrix.RotateDeg(axis + start, skia.Point(x, y)))
-    paints = [_paint(sweep)]
-    if cone.base_shadow:
-        paints.append(_paint(skia.GradientShader.MakeRadial(
-            skia.Point(x, y), cone.shade_radius, [0, cone.base_shadow << 24], [0.25, 1.])))
-    return paints
+        values += (values[0],)
+    return values, stops, skia.Matrix.RotateDeg(axis + start, skia.Point(x, y))
 
 
-def _sphere_paints(body):
-    primary = skia.GradientShader.MakeRadial(
-        skia.Point(151, 165), 298, [_tone(v, body) for v in (224, 225, 166, 121, 73, 65)],
-        [0., .21, .46, .62, .79, 1.])
+def _base_shadow(cone):
+    return _paint(skia.GradientShader.MakeRadial(
+        skia.Point(*cone.tip), cone.shade_radius, [0, cone.base_shadow << 24], [0.25, 1.]))
+
+
+def _reflections():
     rim = skia.GradientShader.MakeRadial(
         skia.Point(247, 236), 225,
         [(alpha << 24) | 0xffffff for alpha in (0, 0, 65, 135, 193, 163, 112, 70)],
@@ -151,16 +137,55 @@ def _sphere_paints(body):
     direction = skia.GradientShader.MakeLinear(
         [skia.Point(116, 113), skia.Point(390, 387)], [0x18ffffff, 0xd0ffffff])
     glint = skia.Shaders.Blend(skia.BlendMode.kModulate, glint, direction)
-    return [_paint(primary), _paint(rim), _paint(glint)]
+    return _paint(rim), _paint(glint)
 
 
 _PATHS = {cone: silhouette(cone) for cone in REAR_SPIKES + SILHOUETTE_SPIKES + FRONT_SPIKES}
-_NEUTRAL = {cone: _cone_paints(cone, None) for cone in _PATHS}
-_SPHERE = _sphere_paints(None)
+_GRADIENTS = {cone: _cone_gradient(cone) for cone in _PATHS}
+_BASE_SHADOWS = {cone: (_base_shadow(cone),) for cone in _PATHS if cone.base_shadow}
+_REFLECTIONS = _reflections()
+_SPHERE_VALUES = (224, 225, 166, 121, 73, 65)
+_SPHERE_STOPS = (0., .21, .46, .62, .79, 1.)
+_INTENSITIES = sorted(set(_SPHERE_VALUES).union(*(values for values, _, _ in _GRADIENTS.values())))
+_LEVELS = np.array(_INTENSITIES)[:, None]
+
+
+def _tones(body):
+    # Interpolate through the selected midtone, retaining both tonal endpoints.
+    rgb = np.array(list(bytes.fromhex(body.lstrip('#'))))
+    channels = np.where(
+        _LEVELS <= 146,
+        rgb * _LEVELS / 146,
+        rgb + (255 - rgb) * (_LEVELS - 146) / 109,
+    )
+    packed = np.rint(channels).astype(int) @ [65536, 256, 1]
+    return dict(zip(_INTENSITIES, (0xff000000 + packed).tolist()))
+
+
+def _cone_paints(cone, tones):
+    values, stops, matrix = _GRADIENTS[cone]
+    sweep = skia.GradientShader.MakeSweep(
+        *cone.tip, [tones[v] for v in values], stops, localMatrix=matrix)
+    return (_paint(sweep),) + _BASE_SHADOWS.get(cone, ())
+
+
+def _sphere_paints(tones):
+    primary = skia.GradientShader.MakeRadial(
+        skia.Point(151, 165), 298, [tones[v] for v in _SPHERE_VALUES], _SPHERE_STOPS)
+    return (_paint(primary),) + _REFLECTIONS
+
+
+_GRAY = {v: skia.ColorSetRGB(v, v, v) for v in _INTENSITIES}
+_NEUTRAL = {cone: _cone_paints(cone, _GRAY) for cone in _PATHS}
+_SPHERE = _sphere_paints(_GRAY)
 
 
 def draw_cone(canvas, cone, body=None):
-    for paint in _NEUTRAL[cone] if body is None else _cone_paints(cone, body):
+    _draw_cone(canvas, cone, None if body is None else _tones(body))
+
+
+def _draw_cone(canvas, cone, tones):
+    for paint in _NEUTRAL[cone] if tones is None else _cone_paints(cone, tones):
         canvas.drawPath(_PATHS[cone], paint)
 
 
@@ -206,8 +231,8 @@ _BODY_CLIP = skia.Path()
 _BODY_CLIP.addCircle(*BODY_CENTER, BODY_RADIUS)
 
 
-def _draw_sphere(canvas, body=None):
-    primary, *reflections = _SPHERE if body is None else _sphere_paints(body)
+def _draw_sphere(canvas, tones=None):
+    primary, *reflections = _SPHERE if tones is None else _sphere_paints(tones)
     canvas.drawCircle(*BODY_CENTER, BODY_RADIUS, primary)
     _draw_shadows(canvas, contacts=False)
     for paint in reflections:
@@ -229,10 +254,11 @@ def _draw_shadows(canvas, *, contacts=True):
 
 def draw_layers(canvas, body=None, layers=4):
     """Draw the first N layers in reference coordinates."""
+    tones = None if body is None else _tones(body)
     for cone in REAR_SPIKES:
-        draw_cone(canvas, cone, body)
+        _draw_cone(canvas, cone, tones)
     if layers >= 2:
-        _draw_sphere(canvas, body)
+        _draw_sphere(canvas, tones)
         canvas.save()
         canvas.clipPath(_BODY_CLIP, doAntiAlias=True)
         for path, paint in _CONTACT:
@@ -240,10 +266,10 @@ def draw_layers(canvas, body=None, layers=4):
         canvas.restore()
     if layers >= 3:
         for cone in SILHOUETTE_SPIKES:
-            draw_cone(canvas, cone, body)
+            _draw_cone(canvas, cone, tones)
     if layers >= 4:
         for cone in FRONT_SPIKES:
-            draw_cone(canvas, cone, body)
+            _draw_cone(canvas, cone, tones)
 
 
 def draw_shaded_mine(canvas, size, body):
