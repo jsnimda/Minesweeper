@@ -14,7 +14,7 @@ REMOVED_FIELDS = ('covered_highlight', 'covered_dark', 'covered_light', 'reveale
 
 def test_public_palette_has_only_primary_and_symbol_colors():
     assert set(BoardPalette.model_fields) == {
-        'covered', 'revealed', 'question_mark', 'flag_fill', 'flag_ink', 'mine_body', 'exploded_fill', 'wrong_flag_cross',
+        'covered', 'revealed', 'starting_marker', 'question_mark', 'flag_fill', 'flag_ink', 'mine_body', 'exploded_fill', 'wrong_flag_cross',
     }
     for field in REMOVED_FIELDS:
         with pytest.raises(ValidationError):

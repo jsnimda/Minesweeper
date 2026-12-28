@@ -13,7 +13,7 @@ from synthetic_scenes.schema import GameAppearance
 @pytest.mark.parametrize("style", ["classic", "windows7", "microsoft", "google", "flat", "rounded"])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_default_transforms_are_forwarded_and_defaults_unchanged(monkeypatch, style):
-    game = generate_game(rows=1, columns=2, mine_count=0, seed=3)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=1, columns=2, mine_count=0, seed=3)
     cells = np.array([[CellState.FLAG, CellState.MINE]])
     baseline, metadata = renderer.render_board(game, style=style, visible_cells=cells)
     same, same_metadata = renderer.render_board(
@@ -50,7 +50,7 @@ def test_default_transforms_are_forwarded_and_defaults_unchanged(monkeypatch, st
 ])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_default_flag_base_override_and_validation(monkeypatch, style, base):
-    game = generate_game(rows=1, columns=1, mine_count=0, seed=5)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=1, columns=1, mine_count=0, seed=5)
     seen = []
     original = renderer._draw_resolved_flag
 
@@ -74,7 +74,7 @@ def test_default_flag_base_override_and_validation(monkeypatch, style, base):
 ])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_windows7_counter_uses_effective_mine_design(monkeypatch, variant, design, expected):
-    game = generate_game(rows=2, columns=2, mine_count=1, seed=2)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=2, columns=2, mine_count=1, seed=2)
     icons = []
     original = windows7.draw_control_icon
 
@@ -90,7 +90,7 @@ def test_windows7_counter_uses_effective_mine_design(monkeypatch, variant, desig
 
 @pytest.mark.usefixtures("prepared_fonts")
 def test_default_transform_draws_after_all_surfaces(monkeypatch):
-    game = generate_game(rows=1, columns=2, mine_count=0, seed=4)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=1, columns=2, mine_count=0, seed=4)
     events = []
     original_surface = renderer.classic.draw_surface
     original_content = renderer._draw_content
@@ -114,7 +114,7 @@ def test_default_transform_draws_after_all_surfaces(monkeypatch):
 @pytest.mark.parametrize("style", ["classic", "microsoft", "google", "flat", "rounded"])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_explicit_flower_preserves_non_windows7_variant_metadata(style):
-    game = generate_game(rows=1, columns=1, mine_count=0, seed=5)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=1, columns=1, mine_count=0, seed=5)
     _, metadata = renderer.render_board(game, style=style, mine_design="flower")
     assert metadata["style_parameters"]["mine_variant"] == "classic"
     assert metadata["style_parameters"]["mine_design"] == "flower"
@@ -123,7 +123,7 @@ def test_explicit_flower_preserves_non_windows7_variant_metadata(style):
 @pytest.mark.parametrize("style", ["classic", "windows7", "microsoft", "google", "flat", "rounded"])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_surface_dispatch_only_measures_windows7_opened_neighbors(monkeypatch, style):
-    game = generate_game(rows=1, columns=2, mine_count=0, seed=7)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=1, columns=2, mine_count=0, seed=7)
     cells = np.array([[CellState.HIDDEN, 0]])
     calls = []
     original = renderer._neighbors

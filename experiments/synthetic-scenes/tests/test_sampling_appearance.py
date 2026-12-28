@@ -15,7 +15,7 @@ from synthetic_scenes.schema import GameAppearance
 
 STYLES = ("classic", "windows7", "microsoft", "google", "flat", "rounded")
 ROLES = ("background", "covered", "revealed", "flag_fill", "flag_ink", "mine_body",
-         "question_mark", "exploded_fill", "wrong_flag_cross")
+         "question_mark", "exploded_fill", "wrong_flag_cross", "starting_marker")
 
 
 def policy_for(style, mode, **kwargs):

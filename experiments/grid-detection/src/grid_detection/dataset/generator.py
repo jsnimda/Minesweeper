@@ -243,7 +243,8 @@ def _generate_one(task, *, config=None, faces=None, assets=None):
         record['boards'].append({
             'sampling': provenance,
             'board_id': board['board_id'],
-            'game_state_id': board['game_state_id'], 'rows': board['rows'], 'columns': board['columns'],
+            'game_state_id': board['game_state_id'],
+            'starting_marker_positions': board.get('starting_marker_positions', []), 'rows': board['rows'], 'columns': board['columns'],
             'mine_count': game['mine_count'], 'status': board['status'], 'style': board['style'], 'theme': board['theme'],
             'appearance': game['appearance'],
             'resolved_appearance': parameters,

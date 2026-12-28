@@ -15,17 +15,12 @@ from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
 def test_default_policy_overrides_only_requested_settings():
     policy = default_sampling_policy()
     shared = SamplingPolicy()
-    expected_board = shared.board.to_dict() | {"mine_density_range": (.2, .4), "use_standard_mine_counts": False}
+    expected_board = shared.board.to_dict() | {"mine_density_range": (.05, .25), "use_standard_mine_counts": True}
     expected_board["target_pitch"] = True
     expected_board["min_target_pitch"] = 8
     expected_board["min_effective_cell_size"] = None
     assert policy.board.to_dict() == expected_board
-    expected_game = shared.gameplay.to_dict() | {
-        "generation_mode": "balanced",
-        "progress_category_weights": {"hidden": 0, "early": 10, "mid": 35, "late": 15, "finished": 40},
-        "finished_status_weights": {"won": 10, "lost": 30},
-    }
-    assert policy.gameplay.to_dict() == expected_game
+    assert policy.gameplay == shared.gameplay
     for name in ("appearance", "desktop"):
         assert getattr(policy, name) == getattr(shared, name)
     assert policy.game_ui.game_zoom_weights == {1.: 1}
@@ -96,7 +91,7 @@ def test_current_policy_roundtrip_and_fingerprint():
         board = BoardPolicy(use_standard_mine_counts=flag)
         assert BoardPolicy.from_dict(json.loads(json.dumps(board.to_dict()))) == board
     policy = SamplingPolicy(board=BoardPolicy(use_standard_mine_counts=False, min_effective_cell_size=None),
-                            gameplay=GameplayPolicy(generation_mode="balanced", question_mark_probability=0))
+                            gameplay=GameplayPolicy(question_mark_probability=0))
     snapshot = json.loads(json.dumps(policy.to_dict()))
     restored = SamplingPolicy.from_dict(snapshot)
     assert json.loads(json.dumps(restored.to_dict())) == snapshot
@@ -127,7 +122,7 @@ def test_shared_legibility_policy_default_and_roundtrip():
     assert 'enforce_symbol_legibility' not in off.to_dict()
     assert GenerationConfig.from_dict(off.to_dict()).to_dict() == off.to_dict()
     assert config_fingerprint(config) != config_fingerprint(off)
-    assert off.sample_policy(Random(3)).legibility == LegibilityPolicy.extended(probability=0.)
+    assert off.sampling.legibility == LegibilityPolicy.extended(probability=0.)
 
 
 def test_generation_config_rejects_ordinary_resize_with_target_pitch():

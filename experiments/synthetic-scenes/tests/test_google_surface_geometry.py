@@ -20,7 +20,7 @@ PALETTE = {'covered': '#a0a0a0', 'revealed': '#eeeeee'}
 def render_mask(mask, mode='revealed', ratio=.125, **options):
     mask = np.asarray(mask, dtype=bool)
     rows, columns = mask.shape
-    game = generate_game(rows=rows, columns=columns, mine_count=0, status='new', seed=42)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=rows, columns=columns, mine_count=0, status='new', seed=42)
     cells = np.where(mask, CellState.REVEALED_EMPTY, CellState.HIDDEN)
     return render_board(game, style='google', cell_size=16, visible_cells=cells,
                         boundary_ratio=ratio, google_boundary_mode=mode,
@@ -41,7 +41,7 @@ def test_invalid_mode_is_rejected():
 
 @pytest.mark.usefixtures("prepared_fonts")
 def test_default_is_revealed_side_and_none_or_zero_disables():
-    game = generate_game(rows=1, columns=2, mine_count=0)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=1, columns=2, mine_count=0)
     cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY]])
     default, meta = render_board(game, style='google', cell_size=16, visible_cells=cells, palette_override=PALETTE)
     explicit, explicit_meta = render_board(game, style='google', cell_size=16, visible_cells=cells,
@@ -125,7 +125,7 @@ def test_fractional_boundary_width_without_minimum(size, ratio):
 
 @pytest.mark.usefixtures("prepared_fonts")
 def test_symbols_and_custom_transforms_preserve_annotations():
-    game = generate_game(rows=2, columns=3, mine_count=1, status='new', seed=42)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=2, columns=3, mine_count=1, status='new', seed=42)
     cells = np.array([[CellState.FLAG, CellState.ONE, CellState.MINE],
                       [CellState.HIDDEN, CellState.TWO, CellState.QUESTION_MARK]])
     options = dict(style='google', visible_cells=cells, flag_design='classic', mine_design='classic',

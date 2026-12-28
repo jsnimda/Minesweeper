@@ -90,7 +90,8 @@ def controlled_game(content, component, value, rng):
         status, progress = 'active', rng.uniform(.03, .12)
         elapsed = max(1, elapsed)
     settings = dict(rows=rows, columns=columns, mine_count=mines, status=status,
-                    progress=progress, seed=content['seed'], elapsed_seconds=elapsed)
+                    progress=progress, seed=content['seed'], elapsed_seconds=elapsed,
+                    gameplay_options=content.get('gameplay_options'))
     try:
         game = generate_game(**settings)
     except ValueError as exc:
@@ -102,6 +103,7 @@ def controlled_game(content, component, value, rng):
         positions = np.flatnonzero(~game['revealed']).tolist()
         if not 0 <= flags <= len(positions):
             raise SourceRejected('Not enough covered cells for target counter', reason='gameplay')
+        game.pop('question_marks', None)
         game['flags'].fill(False)
         game['flags'].flat[rng.sample(positions, flags)] = True
     return game, settings

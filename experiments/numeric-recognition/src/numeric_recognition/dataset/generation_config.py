@@ -72,7 +72,7 @@ class GenerationConfig:
                 raise ValueError(f'Invalid {name}')
         if type(self.min_ink_gap) not in (float, int) or not math.isfinite(self.min_ink_gap) or self.min_ink_gap < 0:
             raise ValueError("Invalid min_ink_gap")
-        if not isinstance(self.sampling, SamplingPolicy) or self.sampling.gameplay.generation_mode != 'normal':
+        if not isinstance(self.sampling, SamplingPolicy):
             raise ValueError('Numeric generation requires a normal shared sampling policy')
         object.__setattr__(self, 'sampling', deepcopy(self.sampling))
         object.__setattr__(self, 'standalone_source_budget', deepcopy(self.standalone_source_budget))

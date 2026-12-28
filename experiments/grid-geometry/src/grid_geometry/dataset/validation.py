@@ -5,7 +5,7 @@ from pathlib import Path
 
 from PIL import Image
 
-from .config_identity import GENERATOR_REVISION, config_fingerprint
+from .config_identity import SUPPORTED_REVISIONS, config_fingerprint
 from .targets import sample_fractions, validate_boundary_parameters, validate_known_box
 from ..representation import REPRESENTATION_ID
 
@@ -22,7 +22,7 @@ def validate_saved_dataset(root):
             raise FileNotFoundError(root / name)
     metadata = json.loads((root / "config.json").read_text())
     revision = metadata.get("generator_revision")
-    if type(revision) is not int or revision != GENERATOR_REVISION:
+    if type(revision) is not int or revision not in SUPPORTED_REVISIONS:
         raise ValueError("Unsupported generator_revision")
     if metadata.get("representation_id") != REPRESENTATION_ID:
         raise ValueError("incompatible dataset representation")

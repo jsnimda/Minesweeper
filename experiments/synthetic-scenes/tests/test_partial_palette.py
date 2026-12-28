@@ -36,7 +36,7 @@ def test_partial_palette_rejects_invalid_or_incomplete_values(value):
 @pytest.mark.usefixtures("prepared_fonts")
 
 def test_symbol_only_palette_preserves_all_surface_pixels(style):
-    game = generate_game(rows=2, columns=3, mine_count=0, status='new', seed=4)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=2, columns=3, mine_count=0, status='new', seed=4)
     cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY, CellState.HIDDEN],
                       [CellState.REVEALED_EMPTY, CellState.HIDDEN, CellState.REVEALED_EMPTY]])
     options = {'style': style, 'cell_size': 32, 'visible_cells': cells}
@@ -51,7 +51,7 @@ def test_symbol_only_palette_preserves_all_surface_pixels(style):
 @pytest.mark.usefixtures("prepared_fonts")
 
 def test_symbol_only_palette_preserves_game_region_pixels_without_symbols(style):
-    game = generate_game(rows=2, columns=3, mine_count=0, status='new', seed=4)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=2, columns=3, mine_count=0, status='new', seed=4)
     cells = np.array([[CellState.HIDDEN, CellState.REVEALED_EMPTY, CellState.HIDDEN],
                       [CellState.REVEALED_EMPTY, CellState.HIDDEN, CellState.REVEALED_EMPTY]])
     options = {'style': style, 'cell_size': 32, 'visible_cells': cells}
@@ -72,7 +72,7 @@ def test_symbol_only_palette_preserves_game_region_pixels_without_symbols(style)
 @pytest.mark.usefixtures("prepared_fonts")
 
 def test_symbol_only_palette_changes_symbols_without_geometry_changes(style, state, override):
-    game = generate_game(rows=1, columns=1, mine_count=0, status='new', seed=4)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=1, columns=1, mine_count=0, status='new', seed=4)
     cells = np.array([[state]])
     options = {'style': style, 'cell_size': 48, 'visible_cells': cells}
     baseline, original = render_board(game, **options)

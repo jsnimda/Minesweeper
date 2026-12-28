@@ -195,6 +195,7 @@ def render_board(
     cell_details=True,
     native=False,
     visible_cells=None,
+    starting_markers=None,
     _transparent_background=False,
 ):
     """Render a board and its annotations.
@@ -286,6 +287,15 @@ def render_board(
     else:
         cells = get_visible_cells(game) if visible_cells is None else visible_cells
         opened = _opened_surfaces(game, cells, style)
+    if game is not None:
+        starting_markers = game.get("starting_markers")
+    if starting_markers is None:
+        starting_markers = np.zeros_like(cells, dtype=bool)
+    else:
+        starting_markers = np.asarray(starting_markers)
+        if (starting_markers.shape != cells.shape or starting_markers.dtype != np.bool_
+                or np.any(starting_markers & (cells != CellState.HIDDEN))):
+            raise ValueError("starting_markers must mark hidden cells only")
     rows, columns = cells.shape
     gap = cell_gap(style, size, microsoft_gap_ratio=microsoft_gap_ratio,
                    rounded_gap_ratio=rounded_gap_ratio)
@@ -373,6 +383,13 @@ def render_board(
         & (style == "windows7" and game["status"] == "lost"))
 
     def draw_content(row, col, state):
+        if starting_markers[row, col]:
+            ink = symbol_colors.get("starting_marker", defaults.STARTING_MARKER)
+            cx, cy = col * pitch + size / 2, row * pitch + size / 2
+            offset, stroke = size * .23, max(1, size * .14)
+            line(canvas, (cx - offset, cy - offset), (cx + offset, cy + offset), ink, stroke)
+            line(canvas, (cx - offset, cy + offset), (cx + offset, cy - offset), ink, stroke)
+            return
         mine_under_flag = bool(mine_under_flags[row, col])
         _draw_content(
             canvas, col * pitch, row * pitch, size, state, font, digit_colors, mine_under_flag,
@@ -508,13 +525,18 @@ def render_board(
         metadata.update(x_edges=_axis_edges(columns, pitch, gap),
                         y_edges=_axis_edges(rows, pitch, gap),
                         cell_boxes=_cell_boxes(rows, columns, size, pitch),
-                        cell_states=appearances.tolist(), opened_surfaces=opened.tolist())
+                        cell_states=appearances.tolist(), opened_surfaces=opened.tolist(),
+                        starting_markers=starting_markers.tolist())
     image = surface.makeImageSnapshot()
     return (image if native else image_to_pillow(image)), metadata
 
 
 def render_visual_board(cells, **board_options):
     """Render a canonical visual-state grid without generating gameplay."""
+    from .visual_board import VisualBoard
+    if isinstance(cells, VisualBoard):
+        board_options["starting_markers"] = cells.starting_markers
+        cells = cells.cells
     return render_board(None, visible_cells=cells, **board_options)
 
 

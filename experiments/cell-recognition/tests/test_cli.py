@@ -67,11 +67,11 @@ def test_generation_forwards_preset_and_overrides(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, 'cell_recognition.dataset.generator', SimpleNamespace(generate_dataset=generate))
     cli.main(['generate', '--preset', 'development', '--dataset-name', 'custom', '--train', '3',
               '--val', '2', '--test', '1', '--workers', '2', '--no-progress',
-              '--normal-probability', '.2', '--random-probability', '.5'])
+              '--normal-weight', '.2', '--random-weight', '.5'])
     destination, config = generate.call_args.args
     assert destination == tmp_path / 'custom'
     assert (config.train, config.val, config.test, config.seed, config.workers, config.progress) == (3, 2, 1, 43, 2, False)
-    assert (config.normal_probability, config.random_probability) == (.2, .5)
+    assert config.gameplay_mode_weights == {"normal": .2, "random": .5}
     destination.mkdir()
     with pytest.raises(SystemExit):
         cli.main(['generate', '--dataset-name', 'custom'])
@@ -131,8 +131,7 @@ def test_generation_default_mixture_matches_config(tmp_path, monkeypatch):
     monkeypatch.setitem(sys.modules, 'cell_recognition.dataset.generator', SimpleNamespace(generate_dataset=generate))
     cli.main(['generate', '--workers', '1', '--no-progress'])
     config = generate.call_args.args[1]
-    assert (config.normal_probability, config.random_probability) == (.5, .5)
-    assert 1 - config.normal_probability - config.random_probability == 0
+    assert config.gameplay_mode_weights == {"normal": 50, "random": 50}
 
 
 @pytest.mark.parametrize('preset', ['smoke', 'development'])

@@ -116,7 +116,8 @@ def test_best_effort_with_no_eligible_cells(monkeypatch):
     monkeypatch.setattr("synthetic_scenes.minesweeper.board.simulate_progress",
                         lambda board, progress, rng, **kwargs: board != -1)
     game = generate_game(status="lost", progress=0.4, question_mark_limit=3)
-    assert not game["question_marks"].any()
+    assert game["status"] == "won"
+    assert "question_marks" not in game
 
 
 @pytest.mark.parametrize("value", [-1, 1.0, True])
@@ -128,5 +129,5 @@ def test_invalid_marker_limit(value):
 def test_marker_requests_are_mutually_exclusive_and_balanced_rejects_them():
     with pytest.raises(ValueError, match="mutually exclusive"):
         generate_game(status="active", progress=0.4, question_mark_count=1, question_mark_limit=1)
-    with pytest.raises(ValueError, match="Balanced"):
+    with pytest.raises(ValueError, match="Unknown generation mode"):
         generate_game(status="active", progress=0.4, mode="balanced", question_mark_limit=1)

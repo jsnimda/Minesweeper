@@ -39,7 +39,7 @@ def test_mixed_training_checkpoint_resume_and_saved_evaluation(tmp_path, monkeyp
     monkeypatch.setattr(generator, 'run_provenance', lambda *args: {
         'source': {'commit': None}, 'environment': {'dependencies': {}}})
     root = tmp_path / 'dataset'
-    generation = replace(config_for(), train=2, val=3, normal_probability=.5, random_probability=.5)
+    generation = replace(config_for(weights={'normal': 1, 'random': 1}), train=2, val=3)
     generate_dataset(root, generation)
     for split in ('train', 'val'):
         boards = BoardDataset(root, split)

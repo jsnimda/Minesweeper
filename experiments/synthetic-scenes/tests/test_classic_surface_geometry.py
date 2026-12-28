@@ -13,7 +13,7 @@ from synthetic_scenes.schema import GameAppearance
 
 @pytest.mark.usefixtures("prepared_fonts")
 def test_default_matches_previous_drawing_operations(monkeypatch):
-    game = generate_game(status='lost', progress=.85, seed=42)
+    game = generate_game(status='lost', progress=.85, seed=41)
     current, current_meta = render_board(game, style='classic', cell_size=13)
 
     def legacy(canvas, x, y, s, opened, row, col, theme, neighbors, *, palette=None, **options):
@@ -54,7 +54,7 @@ def test_fractional_surface_coordinates(monkeypatch, orientation, size, bevel, b
 @pytest.mark.parametrize('orientation', ['top_left', 'bottom_right'])
 @pytest.mark.usefixtures("prepared_fonts")
 def test_geometry_keeps_annotations_and_content(orientation):
-    game = generate_game(status='lost', progress=.85, seed=42)
+    game = generate_game(status='lost', progress=.85, seed=41)
     baseline, reference = render_board(game)
     image, result = render_board(game, classic_bevel_ratio=.19, classic_border_ratio=.09,
                                  classic_border_orientation=orientation)

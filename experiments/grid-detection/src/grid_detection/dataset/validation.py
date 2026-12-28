@@ -7,7 +7,7 @@ from pathlib import Path
 import yaml
 
 from grid_detection.dataset.yolo import YOLO_CLASSES
-from .config_identity import GENERATOR_REVISION, POLICY_FIELDS, saved_fingerprint
+from .config_identity import SUPPORTED_REVISIONS, POLICY_FIELDS, saved_fingerprint
 
 SPLITS = ("train", "val", "test")
 
@@ -22,7 +22,7 @@ def validate_saved_dataset(root):
             raise FileNotFoundError(root / name)
     config = json.loads((root / "config.json").read_text())
     revision = config.get("generator_revision")
-    if type(revision) is not int or revision != GENERATOR_REVISION:
+    if type(revision) is not int or revision not in SUPPORTED_REVISIONS:
         raise ValueError("Unsupported generator_revision")
     digest = config.get("config_sha256")
     if not set(POLICY_FIELDS) <= config.keys() or digest != saved_fingerprint(config, POLICY_FIELDS):

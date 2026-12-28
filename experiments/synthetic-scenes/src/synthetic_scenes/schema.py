@@ -209,7 +209,8 @@ class GameContent(SceneModel):
     seed: Seed
     appearance: GameAppearance
     elapsed_seconds: Annotated[StrictInt, Field(ge=0)] = 0
-    generation_mode: Literal['normal', 'targeted', 'balanced'] = 'normal'
+    generation_mode: Literal['normal', 'targeted'] = 'normal'
+    gameplay_options: dict | None = None
     target_number: Annotated[StrictInt, Field(ge=1, le=8)] | None = None
     question_mark_count: Annotated[StrictInt, Field(ge=0)] = 0
     question_mark_limit: Annotated[StrictInt, Field(ge=0)] = 0
@@ -231,8 +232,12 @@ class GameContent(SceneModel):
             raise ValueError('new games must have zero elapsed seconds')
         if self.question_mark_count and self.question_mark_limit:
             raise ValueError('question_mark_count and question_mark_limit are mutually exclusive')
-        if self.generation_mode == 'balanced' and (self.question_mark_count or self.question_mark_limit):
-            raise ValueError('balanced generation determines its own question marks')
+        if self.gameplay_options is not None:
+            from .sampling.policies.gameplay import GameplayOptions
+            try:
+                GameplayOptions(**self.gameplay_options)
+            except TypeError as exc:
+                raise ValueError("Invalid gameplay options") from exc
         if (self.question_mark_count or self.question_mark_limit) and self.status not in {'active', 'lost'}:
             raise ValueError('question marks require an active or lost game')
         return self
@@ -331,6 +336,8 @@ class BoardAnnotation(TypedDict):
     cell_boxes: NotRequired[list[list[Box]]]
     # Rendered appearance IDs; 15 denotes a flag drawn over a visible mine.
     cell_states: NotRequired[list[list[int]]]
+    starting_markers: NotRequired[list[list[bool]]]
+    starting_marker_positions: NotRequired[list[tuple[int, int]]]
     # Base surface selection, including Windows 7's lost-game opened flags.
     # Microsoft flag overlays do not change the covered surface category.
     opened_surfaces: NotRequired[list[list[bool]]]

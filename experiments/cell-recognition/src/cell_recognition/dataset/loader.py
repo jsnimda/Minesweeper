@@ -52,6 +52,12 @@ class BoardMetadata:
         return self.visible.shape[1]
 
     @property
+    def starting_markers(self) -> NDArray[np.bool_]:
+        """Visual overlay mask. Historical exports had no starting markers."""
+        mask = self.annotation["source"].get("starting_markers")
+        return np.zeros_like(self.visible, dtype=bool) if mask is None else np.asarray(mask, dtype=bool)
+
+    @property
     def rendering(self) -> dict:
         return self.annotation["source"]["rendering"]
 

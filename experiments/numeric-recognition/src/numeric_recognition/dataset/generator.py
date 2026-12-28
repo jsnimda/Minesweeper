@@ -4,6 +4,8 @@ from dataclasses import replace
 from pathlib import Path
 from random import Random
 
+import numpy as np
+
 from synthetic_scenes.augmentation import augment_scene
 from synthetic_scenes.generation import (export_directory, sample_attempt_seed, worker_pool,
                                          write_json, write_jsonl_record)
@@ -33,7 +35,7 @@ def _game(content, component, value, rng):
     if value is not None:
         return controlled_game(content, component, value, rng)
     settings = {key: content[key] for key in ('rows', 'columns', 'mine_count', 'status', 'progress', 'seed', 'elapsed_seconds')}
-    settings['question_mark_limit'] = content.get('question_mark_limit', 0)
+    settings['gameplay_options'] = content.get('gameplay_options')
     try:
         return generate_game(**settings), settings
     except ValueError as exc:
@@ -220,7 +222,8 @@ def generate_sample(task, *, config, faces=None):
                 raise RuntimeError('Renderer transcription differs from expected formatting')
             record = {'id': f'{index:06d}', 'image': f'images/{index:06d}.png', 'split': split,
                       'style': style, 'component': component, 'size': crop.size, **display,
-                      'source': {'attempt_seed': seed, 'settings': settings, 'flag_count': int(game['flags'].sum()),
+                      'source': {'attempt_seed': seed, 'settings': settings,
+                                 'starting_marker_positions': np.argwhere(game['starting_markers']).tolist(), 'flag_count': int(game['flags'].sum()),
                                  'appearance': appearance, 'native_size': native_size,
                                  'render_mode': config.render_mode, 'region_size': layout['size'],
                                  'render_window': window,

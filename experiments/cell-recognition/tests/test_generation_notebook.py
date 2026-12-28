@@ -41,13 +41,8 @@ def test_notebook_configuration_and_saved_historical_probabilities(tmp_path):
              'show_table': lambda headers, rows, **kwargs: tables.append((kwargs.get('title'), rows))}
     execute(cells()[5], scope)
     config = scope['config']
-    assert (config.normal_probability, config.random_probability) == (.5, .5)
-    assert dict(tables[-1][1]) == {'normal': '50.0%', 'random': '50.0%', 'balanced': '0.0%'}
-    assert config.normal_gameplay == GenerationConfig().normal_gameplay
-    legacy = config.to_dict()
-    legacy['normal_probability'] = .6
-    legacy.pop('random_probability')
-    assert GenerationConfig.from_dict(legacy).random_probability == 0
+    assert config.sampling.gameplay == GenerationConfig().sampling.gameplay
+    assert dict(tables[-1][1]) == {'normal': '50.0%', 'random': '50.0%'}
 
 
 def test_notebook_mixed_statistics_and_examples(tmp_path, monkeypatch):
@@ -55,7 +50,7 @@ def test_notebook_mixed_statistics_and_examples(tmp_path, monkeypatch):
     monkeypatch.setattr(generator, 'run_provenance', lambda *args: {
         'source': {'commit': None}, 'environment': {'dependencies': {}}})
     root = tmp_path / 'mixed'
-    config = replace(config_for(), train=12, val=0, normal_probability=.5, random_probability=.5)
+    config = replace(config_for(weights={'normal': 1, 'random': 1}), train=12, val=0)
     generate_dataset(root, config)
     report = validate_dataset(root, level='metadata')
     assert report['valid']

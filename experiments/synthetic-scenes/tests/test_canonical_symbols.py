@@ -255,7 +255,7 @@ def test_symbol_resolution_occurs_once_per_board(monkeypatch):
 
     monkeypatch.setattr(renderer, "resolve_flag", resolve_flag)
     monkeypatch.setattr(renderer, "resolve_mine", resolve_mine)
-    game = generate_game(rows=2, columns=3, mine_count=0, seed=4)
+    game = generate_game(gameplay_options={"starting_marker_probability": 0}, rows=2, columns=3, mine_count=0, seed=4)
     cells = np.array([
         [CellState.FLAG, CellState.FLAG, CellState.MINE],
         [CellState.MINE, CellState.WRONG_FLAG, CellState.EXPLODED_MINE],

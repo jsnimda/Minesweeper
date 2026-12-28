@@ -142,6 +142,7 @@ def generate(config, output, *, policy=None, exclude_identity_paths=(), renderer
                             'image_size': [width, height], 'crop_box': crop})
             provenance.append({'sample_id': sample_id, 'plan': sample, 'resolved_scene': resolved,
                                'board_id': board_id,
+                               'starting_marker_positions': boards[0].get('starting_marker_positions', []) if boards else [],
                                'designated_application': app if sample['category'] == 'hard_negative' else None})
         except Exception as exc:
             raise RuntimeError(f'failed to generate {sample_id}: {exc}') from exc

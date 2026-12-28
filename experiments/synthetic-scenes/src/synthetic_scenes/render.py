@@ -10,6 +10,7 @@ from hashlib import sha256
 import importlib
 import json
 import random
+import numpy as np
 
 from PIL import Image, ImageColor
 import skia
@@ -162,6 +163,7 @@ def game_from_content(spec):
         progress=spec['progress'], seed=spec['seed'],
         elapsed_seconds=spec.get('elapsed_seconds', 0),
         mode=spec.get('generation_mode', 'normal'),
+        gameplay_options=spec.get('gameplay_options'),
         target_number=spec.get('target_number'),
         question_mark_count=spec.get('question_mark_count', 0),
         question_mark_limit=spec.get('question_mark_limit', 0),
@@ -359,8 +361,7 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None,
     Internal callers may pass generated_games and window_plan from preflight for
     this exact specification, keyed by indices into its windows list.
 
-    Game generation defaults to normal. Set generation_mode='balanced' for
-    balanced games, or set generation_mode='targeted' and
+    Game generation defaults to normal. Set generation_mode='targeted' and
     target_number=1..8 for an active, won, or lost game to guarantee that the
     designated number is visible. Progress is approximate and the mine count is
     preserved. Invalid fields raise ValidationError; infeasible target boards
@@ -462,9 +463,10 @@ def render_scene(specification: dict, *, details=(), wallpaper_assets=None,
         if game_spec.get('question_mark_limit', 0):
             metadata['question_mark_limit'] = game_spec['question_mark_limit']
             metadata['question_mark_count'] = int((visible == CellState.QUESTION_MARK).sum())
+        metadata['starting_marker_positions'] = np.argwhere(game['starting_markers']).tolist()
         board = game['board']
         metadata['board_id'] = 'board-' + sha256(json.dumps(board.shape).encode('ascii') + board.tobytes()).hexdigest()
-        metadata['game_state_id'] = 'state-' + sha256(metadata['board_id'].encode() + game['status'].encode() + str(game['elapsed_seconds']).encode() + visible.tobytes()).hexdigest()
+        metadata['game_state_id'] = 'state-' + sha256(metadata['board_id'].encode() + game['status'].encode() + str(game['elapsed_seconds']).encode() + visible.tobytes() + game['starting_markers'].tobytes()).hexdigest()
         if mine_details:
             metadata['mine_positions'] = [(int(r), int(c)) for r, c in zip(*(board == -1).nonzero())]
         if mode == 'desktop':

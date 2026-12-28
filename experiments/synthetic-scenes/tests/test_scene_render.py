@@ -21,7 +21,7 @@ def test_measured_region(style):
 @pytest.mark.usefixtures("prepared_fonts")
 def test_lost_windows7_open_flags_have_distinct_appearance(variant):
     content = {'rows': 9, 'columns': 9, 'mine_count': 10, 'status': 'lost',
-               'progress': .85, 'seed': 42,
+               'progress': .85, 'seed': 41,
                'appearance': {'style': 'windows7', 'mine_variant': variant}}
     request = {'mode': 'game', 'seed': 42,
                'windows': [{'type': 'minesweeper', 'content': content}]}

@@ -59,7 +59,7 @@ def test_invalid_policies():
 
 def test_lost_game_and_density_override():
     game = GameplayPolicy(progress_category_weights={"finished": 1}, finished_status_weights={"lost": 1}, lost_progress_range=(0.4, 0.4), elapsed_seconds_range=(12, 12), question_mark_probability=0)
-    assert sample_gameplay(Random(3), policy=game) == {"category": "finished", "status": "lost", "progress": 0.4, "elapsed_seconds": 12, "generation_mode": "normal"}
+    assert sample_gameplay(Random(3), policy=game) == {"category": "finished", "status": "lost", "progress": 0.4, "elapsed_seconds": 12, "generation_mode": "normal", "gameplay_options": game.options()}
     board = BoardPolicy(mine_density_range=(0.2, 0.2))
     assert sample_mine_count(Random(3), rows=10, columns=10, branch="variable", policy=board) == 20
 
@@ -86,41 +86,16 @@ def test_variable_dimensions_exclude_one_cell_boards():
     assert (2, 2) in outcomes
 
 
-@pytest.mark.parametrize("mode", ["normal", "balanced"])
-def test_gameplay_mode_roundtrip(mode):
-    policy = GameplayPolicy(generation_mode=mode)
-    assert GameplayPolicy.from_dict(json.loads(json.dumps(policy.to_dict()))) == policy
-    assert policy.to_dict()["generation_mode"] == mode
-
-
-@pytest.mark.parametrize("mode", ["targeted", "other", None, 1, []])
-def test_invalid_gameplay_generation_mode(mode):
-    with pytest.raises(ValueError, match="generation_mode"):
-        GameplayPolicy(generation_mode=mode)
-
-
-def test_balanced_generation_does_not_sample_markers():
-    normal_rng, balanced_rng = Random(29), Random(29)
-    settings = {"progress_category_weights": {"mid": 1}, "question_mark_probability": 1}
-    normal = sample_gameplay(normal_rng, policy=GameplayPolicy(**settings))
-    balanced = sample_gameplay(balanced_rng, policy=GameplayPolicy(generation_mode="balanced", **settings))
-    assert normal.pop("generation_mode") == "normal"
-    assert balanced.pop("generation_mode") == "balanced"
-    assert normal.pop("question_mark_limit") in (1, 2, 3)
-    assert normal == balanced
-    assert normal_rng.getstate() != balanced_rng.getstate()
-
-
 def test_gameplay_defaults_and_disabled_question_marks():
     policy = GameplayPolicy(question_mark_probability=0)
-    assert policy.progress_category_weights == {"hidden": 15, "very_early": 15, "early": 20, "mid": 25, "late": 15, "finished": 10}
+    assert policy.progress_category_weights == {"hidden": 15, "very_early": 15, "early": 20, "mid": 20, "late": 15, "finished": 15}
     assert policy.lost_progress_range == (0.05, 0.95)
     snapshot = json.loads(json.dumps(policy.to_dict()))
     assert GameplayPolicy.from_dict(snapshot) == policy
     assert GameplayPolicy.from_dict(snapshot).question_mark_probability == 0
 
 
-@pytest.mark.parametrize("field", ["generation_mode", "question_mark_probability", "question_mark_count_range"])
+@pytest.mark.parametrize("field", ["remote_click_probability", "question_mark_probability", "question_mark_ratio_range"])
 def test_saved_gameplay_requires_current_fields(field):
     snapshot = GameplayPolicy().to_dict()
     del snapshot[field]
@@ -136,10 +111,10 @@ def test_invalid_marker_probability(value):
         GameplayPolicy(question_mark_probability=value)
 
 
-@pytest.mark.parametrize("value", [(0, 1), (2, 1), (1, 2.0), (True, 2), (1,), "1,3"])
+@pytest.mark.parametrize("value", [(-1, 1), (2, 1), (1, 2.0), (True, 2), (1,), "1,3"])
 def test_invalid_marker_count_range(value):
-    with pytest.raises(ValueError, match="question_mark_count_range"):
-        GameplayPolicy(question_mark_count_range=value)
+    with pytest.raises(ValueError, match="question_mark_ratio_range"):
+        GameplayPolicy(question_mark_ratio_range=value)
 
 
 @pytest.mark.parametrize("category,finished,status", [
@@ -149,19 +124,11 @@ def test_invalid_marker_count_range(value):
 @pytest.mark.parametrize("probability", [0, 1])
 def test_marker_sampling_by_status(category, finished, status, probability):
     policy = GameplayPolicy(progress_category_weights={category: 1}, finished_status_weights={finished: 1},
-                            question_mark_probability=probability, question_mark_count_range=(3, 3))
+                            question_mark_probability=probability, question_mark_ratio_range=(.3, .3))
     result = sample_gameplay(Random(10), policy=policy)
     assert result == sample_gameplay(Random(10), policy=policy)
     assert result["status"] == status
-    assert result.get("question_mark_limit", 0) == (3 if probability and status in ("active", "lost") else 0)
-
-
-def test_balanced_marker_settings_do_not_change_random_state():
-    settings = {"generation_mode": "balanced", "progress_category_weights": {"mid": 1}}
-    a, b = Random(7), Random(7)
-    assert sample_gameplay(a, policy=GameplayPolicy(**settings, question_mark_probability=0)) == sample_gameplay(
-        b, policy=GameplayPolicy(**settings, question_mark_probability=1, question_mark_count_range=(5, 5)))
-    assert a.getstate() == b.getstate()
+    assert result["gameplay_options"] == policy.options()
 
 
 def test_default_dimension_distribution_and_density():
@@ -313,7 +280,7 @@ def test_very_early_range_and_historical_policy():
     assert all(0.001 <= sample_gameplay(Random(seed), policy=policy)["progress"] <= 0.05
                for seed in range(100))
     saved = GameplayPolicy().to_dict()
-    saved["progress_category_weights"] = {"hidden": 15, "early": 25, "mid": 30, "late": 20, "finished": 10}
+    saved["progress_category_weights"] = {"hidden": 15, "early": 25, "mid": 30, "late": 20, "finished": 15}
     del saved["progress_ranges"]["very_early"]
     assert GameplayPolicy.from_dict(saved).to_dict() == saved
     saved["progress_category_weights"]["very_early"] = 1
@@ -326,3 +293,32 @@ def test_very_early_range_and_historical_policy():
 ])
 def test_standard_mine_counts_with_new_density(branch, rows, columns, mines):
     assert sample_mine_count(Random(2), rows=rows, columns=columns, branch=branch, policy=BoardPolicy()) == mines
+
+
+@pytest.mark.parametrize("name", ["remote_click_probability", "remote_flag_probability",
+                                  "starting_marker_probability", "no_flag_probability",
+                                  "wrong_flag_probability", "question_mark_probability"])
+def test_probability_bounds(name):
+    for value in (True, -.01, 1.01, float("nan")):
+        with pytest.raises(ValueError, match=name):
+            GameplayPolicy(**{name: value})
+
+
+@pytest.mark.parametrize("name", ["flag_rate_range", "wrong_flag_ratio_range", "question_mark_ratio_range"])
+def test_ratio_bounds(name):
+    for value in ((-.1, .2), (.4, .3), (.2, 1.1), (False, .2)):
+        with pytest.raises(ValueError, match=name):
+            GameplayPolicy(**{name: value})
+
+
+def test_gameplay_options_roundtrip_and_incompatible_ratios():
+    policy = GameplayPolicy()
+    assert "gameplay_mode_weights" not in policy.to_dict()
+    assert policy.options() == {
+        "starting_marker_probability": .5, "remote_click_probability": .1, "remote_flag_probability": .1,
+        "no_flag_probability": .2, "flag_rate_range": (0., 1.), "wrong_flag_probability": .2,
+        "wrong_flag_ratio_range": (.05, .2), "question_mark_probability": .2,
+        "question_mark_ratio_range": (.05, .2),
+    }
+    with pytest.raises(ValueError, match="Combined conversion"):
+        GameplayPolicy(wrong_flag_ratio_range=(.3, .9), question_mark_ratio_range=(.1, .2))

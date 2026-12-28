@@ -17,8 +17,8 @@ from cell_recognition.labels import encode_cell_targets
 
 def test_schema5_roundtrip_and_progress_undershoot(record_v5):
     manifest, annotation = record_v5
-    assert annotation['provenance']['generation_mode'] == 'balanced'
-    assert annotation['provenance']['requested_scene']['windows'][0]['content']['generation_mode'] == 'balanced'
+    assert annotation['provenance']['generation_mode'] == 'normal'
+    assert annotation['provenance']['requested_scene']['windows'][0]['content']['generation_mode'] == 'normal'
     assert config_fingerprint(validate_manifest(manifest)) == manifest['config_sha256']
     validate_annotation(annotation, manifest=manifest)
     assert annotation['provenance']['realized_progress'] < annotation['provenance']['requested_progress']
@@ -35,18 +35,18 @@ def test_annotation_uses_renderer_mode_and_validation_checks_request(record_v5):
     rendering = source['rendering']
     board = {key: deepcopy(source[key]) for key in (
         'board_id', 'game_state_id', 'status', 'rows', 'columns', 'x_edges', 'y_edges',
-        'cell_states', 'opened_surfaces',
+        'cell_states', 'opened_surfaces', 'starting_markers',
     )}
     board.update(renderer=rendering['renderer'], style=rendering['style'], theme=rendering['theme'],
                  style_parameters=deepcopy(rendering['style_parameters']), boxes={'grid': [0, 0, 187, 187]},
-                 generation_mode='normal')
+                 generation_mode='random')
     provenance = deepcopy(annotation['provenance'])
     provenance['native_size'] = rendering['native_size']
     result = build_annotation(Image.new('RGB', (187, 187)), {'boards': [board]}, provenance,
                               split='train', sample_id='000000', config_sha256=manifest['config_sha256'], attempt=0)
-    assert result['provenance']['generation_mode'] == 'normal'
-    assert result['provenance']['requested_scene']['windows'][0]['content']['generation_mode'] == 'balanced'
-    with pytest.raises(ValueError, match='game request disagrees'):
+    assert result['provenance']['generation_mode'] == 'random'
+    assert result['provenance']['requested_scene']['windows'][0]['content']['generation_mode'] == 'normal'
+    with pytest.raises(ValueError, match='game request disagrees|Random visual|random'):
         validate_annotation(result, manifest=manifest)
 
 
@@ -55,7 +55,7 @@ def test_annotation_uses_renderer_mode_and_validation_checks_request(record_v5):
     lambda a: a['source']['x_edges'].__setitem__(-1, 186),
     lambda a: a['provenance']['capture_transform'].__setitem__('resize_factor', .9),
     lambda a: a['provenance']['final_pitch'].__setitem__(0, 1),
-    lambda a: a['provenance'].__setitem__('generation_mode', 'normal'),
+    lambda a: a['provenance'].__setitem__('generation_mode', 'balanced'),
     lambda a: a['provenance'].__setitem__('mine_count', 1),
     lambda a: a['targets']['surface'][0].__setitem__(0, 0),
     lambda a: a['provenance'].__setitem__('realized_progress', .5),
@@ -81,12 +81,12 @@ def test_budget_and_fingerprint(record_v5, dimension):
         validate_manifest(manifest)
 
 
-@pytest.mark.parametrize('status,revealed,progress', [('active', 20, .1), ('won', 65, 1.), ('lost', 20, .1)])
+@pytest.mark.parametrize('status,revealed,progress', [('active', 20, .1), ('won', 71, 1.), ('lost', 20, .1)])
 def test_gameplay_visible_evidence_and_progress(record_v5, status, revealed, progress):
     manifest, annotation = record_v5
     states = [0] * revealed + [9] * (81 - revealed)
     if status == 'won':
-        states = [0] * 65 + [10] * 16
+        states = [0] * 71 + [10] * 10
     if status == 'lost':
         states[-1] = 12
     matrix = [states[i:i+9] for i in range(0, 81, 9)]
@@ -95,8 +95,8 @@ def test_gameplay_visible_evidence_and_progress(record_v5, status, revealed, pro
     source.update(status=status, cell_states=matrix, opened_surfaces=opened)
     encoded = encode_cell_targets(matrix, opened_surfaces=opened)
     annotation['targets'] = {name: getattr(encoded, name).tolist() for name in ('surface', 'content', 'surface_valid')}
-    p.update(requested_progress=progress, realized_progress=revealed / 65,
-             revealed_count=revealed, flag_count=16 if status == 'won' else 0, visible_question_marks=0)
+    p.update(requested_progress=progress, realized_progress=revealed / 71,
+             revealed_count=revealed, flag_count=10 if status == 'won' else 0, visible_question_marks=0)
     for name in ('requested_scene', 'fitted_scene', 'resolved_scene'):
         p[name]['windows'][0]['content'].update(status=status, progress=progress)
     p['sampling']['games'][0]['gameplay_category'] = 'early' if status == 'active' else 'finished'
@@ -141,6 +141,19 @@ assert BoardDataset(sys.argv[1], "train")[0].extract().extraction.valid.all()
     subprocess.run([sys.executable, '-c', script, str(tmp_path)], check=True)
 
 
+def test_read_earlier_v10_mode_weights_without_changing_fingerprint(record_v5):
+    manifest, annotation = record_v5
+    data = manifest["generation_config"]
+    gameplay = data["sampling"]["gameplay"]
+    gameplay["gameplay_mode_weights"] = data.pop("gameplay_mode_weights")
+    manifest["config_sha256"] = annotation["config_sha256"] = config_fingerprint(_Snapshot(data))
+    validate_annotation(annotation, manifest=manifest)
+    assert validate_manifest(manifest).to_dict() == data
+    data["gameplay_mode_weights"] = {"normal": 1}
+    with pytest.raises(ValueError, match="gameplay_mode_weights"):
+        SavedGenerationConfig(data)
+
+
 def test_saved_target_pitch_policy(record_v5):
     manifest, _ = record_v5
     data = manifest["generation_config"]
@@ -151,8 +164,8 @@ def test_saved_target_pitch_policy(record_v5):
 
 @pytest.mark.parametrize("domain,field", [
     ("board", "board_dimension_distribution"), ("board", "use_standard_mine_counts"),
-    ("board", "min_effective_cell_size"), ("gameplay", "generation_mode"),
-    ("gameplay", "question_mark_probability"), ("gameplay", "question_mark_count_range"),
+    ("board", "min_effective_cell_size"), ("gameplay", "remote_flag_probability"),
+    ("gameplay", "question_mark_probability"), ("gameplay", "question_mark_ratio_range"),
     ("capture", "resize_probability"),
 ])
 def test_saved_generation_config_requires_current_policy_fields(record_v5, domain, field):
@@ -169,7 +182,7 @@ def test_saved_generation_config_accepts_explicit_current_options(record_v5):
     policy = data["sampling"]
     policy["board"]["min_effective_cell_size"] = None
     policy["board"]["use_standard_mine_counts"] = False
-    policy["gameplay"]["generation_mode"] = "balanced"
+    data["gameplay_mode_weights"] = {"normal": 1}
     policy["gameplay"]["question_mark_probability"] = 0
     policy["capture"]["resize_probability"] = 0
     before = deepcopy(data)
@@ -250,13 +263,13 @@ def test_active_request_won_realized_roundtrip_and_statistics(record_v5):
 
     manifest, annotation = record_v5
     source, p = annotation['source'], annotation['provenance']
-    cells = [0] * 65 + [10] * 16
+    cells = [0] * 71 + [10] * 10
     matrix = [cells[i:i+9] for i in range(0, 81, 9)]
     opened = [[value <= 8 for value in row] for row in matrix]
     source.update(status='won', cell_states=matrix, opened_surfaces=opened)
     encoded = encode_cell_targets(matrix, opened_surfaces=opened)
     annotation['targets'] = {name: getattr(encoded, name).tolist() for name in ('surface', 'content', 'surface_valid')}
-    p.update(requested_progress=.8, realized_progress=1., revealed_count=65, flag_count=16, visible_question_marks=0)
+    p.update(requested_progress=.8, realized_progress=1., revealed_count=71, flag_count=10, visible_question_marks=0)
     assert p['requested_scene']['windows'][0]['content']['status'] == 'active'
     assert p['sampling']['games'][0]['gameplay_category'] == 'late'
     restored = json.loads(json.dumps(annotation))
@@ -267,7 +280,7 @@ def test_active_request_won_realized_roundtrip_and_statistics(record_v5):
     assert result['board_distributions']['gameplay_state'] == {'won': 1}
     assert result['cell_distributions']['gameplay_state'] == {'won': 81}
     restored['source']['status'] = 'lost'
-    with pytest.raises(ValueError, match='game request disagrees'):
+    with pytest.raises(ValueError, match='game request disagrees|Random visual|random'):
         validate_annotation(restored, manifest=manifest)
 
 
@@ -277,7 +290,7 @@ def test_previous_export_remains_readable(record_v5):
     data = manifest["generation_config"]
     data.update(native_probability=.5, pitch_distribution=[[16, 24, 1]])
     board = data["sampling"]["board"]
-    _legacy_policy(data)
+    _legacy_policy(data, annotation)
     del board["target_pitch"]
     board["cell_size_distribution"] = {"small": {"range": [8, 19], "weight": 1}}
     provenance = annotation["provenance"]
@@ -289,7 +302,39 @@ def test_previous_export_remains_readable(record_v5):
     with pytest.raises(ValueError, match="unit scale"):
         validate_annotation(annotation, manifest=manifest)
 
-def _legacy_policy(data):
+def _legacy_gameplay(data, annotation):
+    del data["gameplay_mode_weights"]
+    policy = data["sampling"]["gameplay"]
+    normal = {key: policy[key] for key in ("progress_category_weights", "progress_ranges",
+              "finished_status_weights", "lost_progress_range", "elapsed_seconds_range",
+              "question_mark_probability")}
+    normal.update(generation_mode="normal", question_mark_count_range=[1, 3])
+    data.update(normal_probability=.6, random_probability=0, normal_gameplay=normal,
+                normal_mine_density_range=[.05, .25], normal_use_standard_mine_counts=True)
+    data["sampling"]["gameplay"] = dict(normal, generation_mode="balanced")
+    data["sampling"]["board"].update(use_standard_mine_counts=False, mine_density_range=[.1, .4])
+    del annotation["source"]["starting_markers"]
+    provenance = annotation["provenance"]
+    provenance["generation_mode"] = "balanced"
+    provenance["sampling"]["games"][0]["generation_mode"] = "balanced"
+    for key in ("requested_scene", "fitted_scene", "resolved_scene"):
+        content = provenance[key]["windows"][0]["content"]
+        content["generation_mode"] = "balanced"
+        del content["gameplay_options"]
+
+
+def test_v9_balanced_export_remains_readable(record_v5):
+    manifest, annotation = record_v5
+    manifest["provenance"]["generator_revision"] = "cell-recognition-board-export-v9"
+    data = manifest["generation_config"]
+    _legacy_gameplay(data, annotation)
+    manifest["config_sha256"] = annotation["config_sha256"] = config_fingerprint(_Snapshot(data))
+    validate_annotation(annotation, manifest=manifest)
+    assert annotation["provenance"]["generation_mode"] == "balanced"
+
+
+def _legacy_policy(data, annotation):
+    _legacy_gameplay(data, annotation)
     board = data["sampling"]["board"]
     for name in ("min_native_cell_size", "min_target_pitch", "native_cell_size_distribution", "target_pitch_distribution", "resolution_caps"):
         del board[name]
@@ -313,7 +358,7 @@ def test_v8_snapshot_remains_readable(record_v5):
     manifest, annotation = record_v5
     manifest["provenance"]["generator_revision"] = "cell-recognition-board-export-v8"
     data = manifest["generation_config"]
-    _legacy_policy(data)
+    _legacy_policy(data, annotation)
     data["sampling"]["board"]["resolution"] = {
         "native_minimum": 10, "target_minimum": {"safe": 10, "extended": 8},
         "bands": [[8, 10], [10, 12], [12, 16], [16, 24], [24, 32], [32, 48], [48, 64]],

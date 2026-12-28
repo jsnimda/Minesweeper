@@ -54,8 +54,7 @@ def build_color_scopes(*, mode, colorfulness, policy: ColorPolicy):
         ),
     }
     for role, bounds in policy.foreground_ranges.items():
-        if role != "starting_marker":
-            scopes[role] = ColorScope(**bounds, gamut_aware=policy.gamut_aware)
+        scopes[role] = ColorScope(**bounds, gamut_aware=policy.gamut_aware)
     return scopes
 
 
@@ -75,6 +74,7 @@ def build_color_constraints(*, mode, policy: ColorPolicy, style=None):
         Contrast("flag_ink", "covered", min_ratio=policy.min_foreground_contrast),
         Contrast("mine_body", "revealed", min_ratio=policy.min_foreground_contrast),
         Contrast("mine_body", "exploded_fill", min_ratio=policy.min_foreground_contrast),
+        Contrast("starting_marker", "covered", min_ratio=policy.min_foreground_contrast),
         Contrast("question_mark", "covered", min_ratio=policy.min_foreground_contrast),
         Contrast("wrong_flag_cross", "revealed", min_ratio=policy.min_foreground_contrast),
         Contrast("wrong_flag_cross", "mine_body", min_ratio=policy.min_foreground_contrast),
@@ -118,7 +118,7 @@ def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, color
         "covered": ColorRole("surface"),
         "revealed": ColorRole("surface"),
     }
-    foreground_roles = ("digit", "flag_fill", "flag_ink", "mine_body", "question_mark",
+    foreground_roles = ("digit", "flag_fill", "flag_ink", "mine_body", "starting_marker", "question_mark",
                         "exploded_fill", "wrong_flag_cross")
     for role in foreground_roles:
         roles[role] = ColorRole(role if role in scopes else "foreground", count=8 if role == "digit" else 1)

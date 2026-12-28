@@ -5,6 +5,8 @@ from enum import IntEnum
 
 import numpy as np
 
+from ..sampling.policies.gameplay import GameplayOptions
+
 
 def generate_minefield(
     rows: int,
@@ -42,28 +44,18 @@ def generate_minefield(
         positions = (rng.sample(neighbors, target_number) +
                      rng.sample(available, mine_count - target_number))
 
-    for index in positions:
-        row, column = divmod(index, columns)
-        board[row, column] = -1
+    board.flat[positions] = -1
 
-    for row in range(rows):
-        for column in range(columns):
-            if board[row, column] == -1:
-                continue
-
-            for dr in (-1, 0, 1):
-                for dc in (-1, 0, 1):
-                    nr = row + dr
-                    nc = column + dc
-
-                    if (
-                        0 <= nr < rows
-                        and 0 <= nc < columns
-                        and board[nr, nc] == -1
-                    ):
-                        board[row, column] += 1
-
+    counts = _neighbor_counts(board == -1)
+    board[board != -1] = counts[board != -1]
     return board
+
+
+def _neighbors(row, column, rows, columns):
+    for r in range(max(0, row - 1), min(rows, row + 2)):
+        for c in range(max(0, column - 1), min(columns, column + 2)):
+            if (r, c) != (row, column):
+                yield r, c
 
 
 def reveal_region(
@@ -80,78 +72,143 @@ def reveal_region(
         raise ValueError("Cannot reveal a mine")
 
     revealed = np.zeros(board.shape, dtype=bool)
-    queue = deque([(start_row, start_column)])
-
-    while queue:
-        row, column = queue.popleft()
-
-        if revealed[row, column]:
-            continue
-
-        revealed[row, column] = True
-
-        if board[row, column] != 0:
-            continue
-
-        for dr in (-1, 0, 1):
-            for dc in (-1, 0, 1):
-                nr = row + dr
-                nc = column + dc
-
-                if (
-                    0 <= nr < rows
-                    and 0 <= nc < columns
-                    and board[nr, nc] != -1
-                    and not revealed[nr, nc]
-                ):
-                    queue.append((nr, nc))
-
+    _reveal(board, revealed, (start_row, start_column))
     return revealed
+
+
+def _reveal(board, revealed, start):
+    """Flood into the existing mask and return only newly revealed positions."""
+    queue = deque([start])
+    added = []
+    while queue:
+        pos = queue.popleft()
+        if revealed[pos]:
+            continue
+        revealed[pos] = True
+        added.append(pos)
+        if board[pos] == 0:
+            for neighbor in _neighbors(*pos, *board.shape):
+                if not revealed[neighbor] and board[neighbor] != -1:
+                    queue.append(neighbor)
+    return added
+
+
+class _Pool:
+    """Indexed swap removal keeps random selection and transfers constant-time."""
+
+    def __init__(self, positions):
+        self.items = positions
+        self.indices = {pos: i for i, pos in enumerate(positions)}
+
+    def take(self, rng):
+        pos = rng.choice(self.items)
+        self.remove(pos)
+        return pos
+
+    def remove(self, pos):
+        index = self.indices.pop(pos)
+        last = self.items.pop()
+        if index < len(self.items):
+            self.items[index] = last
+            self.indices[last] = index
+
+    def add(self, pos):
+        self.indices[pos] = len(self.items)
+        self.items.append(pos)
+
+
+class _Candidates:
+    def __init__(self, eligible, frontier):
+        self.near = _Pool(list(zip(*np.nonzero(eligible & frontier))))
+        self.remote = _Pool(list(zip(*np.nonzero(eligible & ~frontier))))
+
+    def take(self, rng, remote_probability):
+        pool = self.remote if rng.random() < remote_probability else self.near
+        if not pool.items:
+            pool = self.near if pool is self.remote else self.remote
+        return pool.take(rng)
+
+    def update(self, board, added):
+        # The click was removed by take; only flood-fill additions remain.
+        for pos in added[1:]:
+            pool = self.remote if pos in self.remote.indices else self.near
+            pool.remove(pos)
+        for pos in added:
+            if board[pos] > 0:
+                for neighbor in _neighbors(*pos, *board.shape):
+                    if neighbor in self.remote.indices:
+                        self.remote.remove(neighbor)
+                        self.near.add(neighbor)
+
+
+def _frontier(board, revealed):
+    return ~revealed & (_neighbor_counts(revealed & (board > 0)) > 0)
 
 
 def simulate_progress(
     board: np.ndarray,
     progress: float,
     rng: random.Random,
-    allow_win: bool = False,
     initial: np.ndarray | None = None,
+    remote_click_probability: float = GameplayOptions.remote_click_probability,
 ) -> np.ndarray:
     if not 0.0 <= progress <= 1.0:
         raise ValueError("Progress must be between 0 and 1")
-
     revealed = np.zeros(board.shape, dtype=bool)
-
     if initial is not None:
         revealed |= initial
-
-    safe_positions = [
-        (row, column)
-        for row in range(board.shape[0])
-        for column in range(board.shape[1])
-        if board[row, column] != -1
-    ]
-
-    total_safe = len(safe_positions)
-    target = max(1, round(total_safe * progress))
-
-    rng.shuffle(safe_positions)
-
-    for row, column in safe_positions:
-        if np.count_nonzero(revealed) >= target:
-            break
-
-        if revealed[row, column]:
-            continue
-
-        region = reveal_region(board, row, column)
-        candidate = revealed | region
-
-        if not allow_win and np.count_nonzero(candidate) == total_safe:
-            continue
-
-        revealed = candidate
-
+    safe = board != -1
+    target = max(1, round(int(safe.sum()) * progress))
+    count = int(revealed.sum())
+    if count >= target:
+        return revealed
+    candidates = _Candidates(safe & ~revealed, _frontier(board, revealed))
+    while count < target:
+        click = candidates.take(rng, remote_click_probability) if count else candidates.remote.take(rng)
+        added = _reveal(board, revealed, click)
+        count += len(added)
+        if count < target:
+            candidates.update(board, added)
     return revealed
+
+
+def _conversion_count(rng, count, probability, bounds):
+    return round(count * rng.uniform(*bounds)) if rng.random() < probability else 0
+
+
+def _mark(board, revealed, triggered, progress, rng, options):
+    flags = np.zeros_like(revealed)
+    questions = np.zeros_like(revealed)
+    if rng.random() < options.no_flag_probability:
+        return flags, questions
+    mines = board == -1
+    if triggered is not None:
+        mines[triggered] = False
+    maximum = round(int(mines.sum()) * progress)
+    low, high = options.flag_rate_range
+    count = rng.randint(round(maximum * low), round(maximum * high))
+    if not count:
+        return flags, questions
+    frontier = _frontier(board, revealed)
+    candidates = _Candidates(mines, frontier)
+    intended = [candidates.take(rng, options.remote_flag_probability) for _ in range(count)]
+    wrong = _conversion_count(rng, count, options.wrong_flag_probability, options.wrong_flag_ratio_range)
+    marks = _conversion_count(rng, count, options.question_mark_probability, options.question_mark_ratio_range)
+    safe = (board != -1) & ~revealed
+    wrong = min(wrong, int(safe.sum()))
+    marks = min(marks, count - wrong)
+    converted = rng.sample(intended, wrong + marks)
+    for pos in intended:
+        flags[pos] = True
+    for pos in converted:
+        flags[pos] = False
+    for pos in converted[wrong:]:
+        questions[pos] = True
+    if wrong:
+        candidates = _Candidates(safe, frontier)
+        for _ in range(wrong):
+            flags[candidates.take(rng, options.remote_flag_probability)] = True
+    return flags, questions
 
 
 def generate_game(
@@ -164,15 +221,15 @@ def generate_game(
     elapsed_seconds: int = 0,
     *, mode: str = "normal",
     target_number: int | None = None,
+    gameplay_options: GameplayOptions | dict | None = None,
     question_mark_count: int = 0,
     question_mark_limit: int = 0,
 ) -> dict:
-    """Generate a game with an exact count or a best-effort marker limit.
+    """Generate logical gameplay, with optional explicit question-mark overrides.
 
-    Active and lost games can place markers on cells that remain covered and
-    unflagged. In lost games this excludes all mines. New games are untouched
-    and won games have no eligible cells. An infeasible count raises ValueError
-    unless the requested active game has naturally transitioned to a win.
+    New games may carry one safe starting marker. Sampled question marks replace
+    intended flags on mines, so loss reveals those mines. Explicit count and limit
+    requests instead select covered unflagged cells, excluding mines on loss.
     """
     if status not in {"new", "active", "won", "lost"}:
         raise ValueError(f"Unsupported status: {status}")
@@ -208,13 +265,17 @@ def generate_game(
     if status == "new" and elapsed_seconds != 0:
         raise ValueError("New games must have zero elapsed seconds")
 
-    if mode == "balanced":
-        if target_number is not None or question_mark_count or question_mark_limit:
-            raise ValueError("Balanced generation does not accept target_number or question mark requests")
-        return generate_balanced_game(
-            rows=rows, columns=columns, mine_count=mine_count, status=status,
-            progress=progress, seed=seed, elapsed_seconds=elapsed_seconds,
-        )
+    if gameplay_options is None:
+        options = GameplayOptions()
+    elif isinstance(gameplay_options, dict):
+        try:
+            options = GameplayOptions(**gameplay_options)
+        except TypeError as exc:
+            raise ValueError("Invalid gameplay options") from exc
+    elif isinstance(gameplay_options, GameplayOptions):
+        options = gameplay_options
+    else:
+        raise ValueError("Invalid gameplay options")
 
     rng = random.Random(seed)
 
@@ -250,49 +311,32 @@ def generate_game(
     revealed = np.zeros(board.shape, dtype=bool)
     flags = np.zeros(board.shape, dtype=bool)
     triggered_mine = None
+    questions = np.zeros_like(revealed)
+    starting_markers = np.zeros_like(revealed)
+    if status == "new" and rng.random() < options.starting_marker_probability:
+        safe = np.flatnonzero(board != -1)
+        starting_markers.flat[rng.choice(safe)] = True
+
 
     if status in {"active", "lost"}:
         revealed = simulate_progress(
             board,
             progress,
             rng,
-            allow_win=status == "active",
+            remote_click_probability=options.remote_click_probability,
             initial=reveal_region(board, *target) if target is not None else None,
         )
 
-        if status == "active" and np.all(revealed | (board == -1)):
+        if np.all(revealed | (board == -1)):
             status = "won"
 
     if status == "won":
         revealed = board != -1
         flags = board == -1
     elif status in {"active", "lost"}:
-        mines = [
-            (int(row), int(column))
-            for row, column in np.argwhere(board == -1)
-        ]
-
         if status == "lost":
-            triggered_mine = rng.choice(mines)
-            mines.remove(triggered_mine)
-
-        # Approximate number of correctly placed flags.
-        max_flags = round(len(mines) * progress)
-        flag_count = rng.randint(0, max_flags)
-
-        for row, column in rng.sample(mines, flag_count):
-            flags[row, column] = True
-
-        # Occasionally add a wrong flag to a lost game.
-        if status == "lost":
-            safe_hidden = [
-                (int(row), int(column))
-                for row, column in np.argwhere((board != -1) & ~revealed)
-            ]
-
-            if safe_hidden and rng.random() < 0.5:
-                wrong_flag = rng.choice(safe_hidden)
-                flags[wrong_flag] = True
+            triggered_mine = tuple(map(int, rng.choice(np.argwhere(board == -1))))
+        flags, questions = _mark(board, revealed, triggered_mine, progress, rng, options)
 
     game = {
         "generation_mode": mode,
@@ -302,10 +346,13 @@ def generate_game(
         "board": board,
         "revealed": revealed,
         "flags": flags,
+        "starting_markers": starting_markers,
         "status": status,
         "triggered_mine": triggered_mine,
         "elapsed_seconds": int(elapsed_seconds),
     }
+    if questions.any() and not (question_mark_count or question_mark_limit):
+        game["question_marks"] = questions
     if (question_mark_count or question_mark_limit) and status != "won":
         eligible = ~revealed & ~flags
         if status == "lost":
@@ -367,6 +414,11 @@ def get_visible_cells(game: dict) -> np.ndarray:
         cells[game["flags"] & (board != -1)] = CellState.WRONG_FLAG
         if game["triggered_mine"] is not None:
             cells[game["triggered_mine"]] = CellState.EXPLODED_MINE
+    if "starting_markers" in game:
+        markers = np.asarray(game["starting_markers"])
+        if (markers.dtype != np.bool_ or markers.shape != board.shape
+                or np.any(markers & (cells != CellState.HIDDEN))):
+            raise ValueError("starting_markers must mark hidden cells only")
     return cells
 
 
@@ -380,202 +432,3 @@ def _neighbor_counts(mask: np.ndarray) -> np.ndarray:
             if (dr, dc) != (1, 1):
                 counts += padded[dr:dr + rows, dc:dc + columns]
     return counts
-
-
-def _balanced_minefield(rows: int, columns: int, mine_count: int, rng: random.Random) -> np.ndarray:
-    """Place compatible rare-digit neighborhoods, then fill the mine budget."""
-    size = rows * columns
-    # 0 is unassigned, 1 is reserved safe, -1 is a mine.
-    assignment = np.zeros((rows, columns), dtype=np.int8)
-    adjacent = np.zeros((rows, columns), dtype=np.int8)
-    selected = np.zeros((rows, columns), dtype=bool)
-    occurrences = [0] * 9
-    remaining = mine_count
-    unassigned = size
-
-    def neighbors(p):
-        r, c = divmod(int(p), columns)
-        return [rr * columns + cc
-                for rr in range(max(0, r - 1), min(rows, r + 2))
-                for cc in range(max(0, c - 1), min(columns, c + 2))
-                if (rr, cc) != (r, c)]
-
-    flat_assignment = assignment.ravel()
-    flat_adjacent = adjacent.ravel()
-    while remaining:
-        free = _neighbor_counts(assignment == 0)
-        consumed = free.astype(np.int16) + (assignment == 0)
-        eligible = (assignment != -1) & ~selected
-        candidates = {}
-        for digit in range(5, 9):
-            needed = digit - adjacent.astype(np.int16)
-            feasible = (eligible & (needed >= 0) & (needed <= free)
-                        & (needed <= remaining)
-                        & (remaining - needed <= unassigned - consumed)
-                        & ((needed > 0) | (consumed > 0)))
-            positions = np.flatnonzero(feasible)
-            if positions.size:
-                candidates[digit] = positions
-        if not candidates:
-            break
-        minimum = min(occurrences[d] for d in candidates)
-        digit = rng.choice([d for d in candidates if occurrences[d] == minimum])
-        positions = candidates[digit]
-        p = int(rng.choice(positions.tolist()))
-        selected.flat[p] = True
-        neighborhood = neighbors(p)
-        free_neighbors = [q for q in neighborhood if flat_assignment[q] == 0]
-        new_mines = rng.sample(free_neighbors, digit - int(flat_adjacent[p]))
-        for q in new_mines:
-            old = int(flat_adjacent[q])
-            if old:
-                occurrences[old] -= 1
-            flat_assignment[q] = -1
-            unassigned -= 1
-            remaining -= 1
-            for n in neighbors(q):
-                if flat_assignment[n] != -1:
-                    old = int(flat_adjacent[n])
-                    if old:
-                        occurrences[old] -= 1
-                    flat_adjacent[n] += 1
-                    occurrences[old + 1] += 1
-        for q in [p, *neighborhood]:
-            if flat_assignment[q] == 0:
-                flat_assignment[q] = 1
-                unassigned -= 1
-
-    free = np.flatnonzero(flat_assignment == 0).tolist()
-    flat_assignment[rng.sample(free, remaining)] = -1
-    mines = assignment == -1
-    board = _neighbor_counts(mines)
-    board[mines] = -1
-    return board
-
-
-def _balanced_reveal(board: np.ndarray, progress: float, rng: random.Random, *, allow_win: bool = False) -> np.ndarray:
-    """Reveal balanced numbered cells, then flood empty regions without winning."""
-    revealed = np.zeros(board.shape, dtype=bool)
-    total = int(np.count_nonzero(board != -1))
-    target = max(1, round(total * progress))
-    positions = [list(map(tuple, np.argwhere(board == digit))) for digit in range(1, 9)]
-    for cells in positions:
-        rng.shuffle(cells)
-    counts = [0] * 8
-    revealed_count = 0
-    reveal_limit = total if allow_win else total - 1
-    while revealed_count < target and revealed_count < reveal_limit:
-        eligible = [d for d, cells in enumerate(positions) if cells]
-        if not eligible:
-            break
-        minimum = min(counts[d] for d in eligible)
-        digit = rng.choice([d for d in eligible if counts[d] == minimum])
-        p = positions[digit].pop()
-        revealed[p] = True
-        counts[digit] += 1
-        revealed_count += 1
-
-    if revealed_count < target and revealed_count < reveal_limit:
-        empty_positions = list(map(tuple, np.argwhere(board == 0)))
-        rng.shuffle(empty_positions)
-        for p in empty_positions:
-            if revealed[p]:
-                continue
-            region = reveal_region(board, *p)
-            new_cells = region & ~revealed
-            added = int(np.count_nonzero(new_cells))
-            if not allow_win and revealed_count + added == total:
-                # Every remaining empty cell is in this same flood region.
-                break
-            revealed |= new_cells
-            revealed_count += added
-            if revealed_count >= target:
-                break
-    return revealed
-
-
-def generate_balanced_game(
-    rows: int = 9,
-    columns: int = 9,
-    mine_count: int = 10,
-    status: str = "new",
-    progress: float = 0.0,
-    seed: int = 42,
-    elapsed_seconds: int = 0,
-) -> dict:
-    """Generate a valid game with best-effort digit and visible-class balance."""
-    if rows <= 0 or columns <= 0 or not 0 <= mine_count < rows * columns:
-        raise ValueError("Invalid board dimensions or mine count")
-    if status not in {"new", "active", "won", "lost"}:
-        raise ValueError(f"Unsupported status: {status}")
-    if not 0.0 <= progress <= 1.0:
-        raise ValueError("Progress must be between 0 and 1")
-    if status == "active" and not 0.0 < progress < 1.0:
-        raise ValueError("Active games require progress between 0 and 1")
-    if status == "lost" and mine_count == 0:
-        raise ValueError("Cannot lose a game without mines")
-    if (isinstance(elapsed_seconds, (bool, np.bool_)) or
-            not isinstance(elapsed_seconds, (int, np.integer)) or elapsed_seconds < 0):
-        raise ValueError("Elapsed seconds must be a nonnegative integer")
-    if status == "new" and elapsed_seconds != 0:
-        raise ValueError("New games must have zero elapsed seconds")
-
-    rng = random.Random(seed)
-    board = _balanced_minefield(rows, columns, mine_count, rng)
-    revealed = np.zeros(board.shape, dtype=bool)
-    flags = np.zeros(board.shape, dtype=bool)
-    markers = np.zeros(board.shape, dtype=bool)
-    triggered = None
-    if status in {"active", "lost"}:
-        revealed = _balanced_reveal(board, progress, rng, allow_win=status == "active")
-        if status == "active" and np.all(revealed | (board == -1)):
-            status = "won"
-    if status == "won":
-        revealed = board != -1
-        flags = board == -1
-    elif status in {"active", "lost"}:
-        mines = list(map(tuple, np.argwhere(board == -1)))
-        rng.shuffle(mines)
-        if status == "lost":
-            triggered = mines.pop()
-            # Randomize which side receives the odd mine.
-            flag_count = len(mines) // 2 + (len(mines) % 2 and rng.randrange(2))
-            for p in mines[:flag_count]:
-                flags[p] = True
-            covered = list(map(tuple, np.argwhere((board != -1) & ~revealed)))
-            rng.shuffle(covered)
-            counts = [len(covered) // 3] * 3
-            for i in rng.sample(range(3), len(covered) % 3):
-                counts[i] += 1
-            for p in covered[:counts[1]]:
-                flags[p] = True
-            for p in covered[counts[1]:counts[1] + counts[2]]:
-                markers[p] = True
-        else:
-            covered = list(map(tuple, np.argwhere(~revealed)))
-            # Minimize the spread of hidden, flag and question counts subject
-            # to flags being on mines. Randomly resolve equally good splits.
-            n = len(covered)
-            splits = []
-            best = n + 1
-            for f in range(min(len(mines), n) + 1):
-                for q in {(n - f) // 2, (n - f + 1) // 2}:
-                    h = n - f - q
-                    spread = max(h, f, q) - min(h, f, q)
-                    if spread < best:
-                        best, splits = spread, []
-                    if spread == best:
-                        splits.append((f, q))
-            f, q = rng.choice(splits)
-            for p in mines[:f]:
-                flags[p] = True
-            eligible = [p for p in covered if not flags[p]]
-            for p in rng.sample(eligible, q):
-                markers[p] = True
-    return {
-        "generation_mode": "balanced", "target_number": None,
-        "target_position": None, "seed": seed, "board": board,
-        "revealed": revealed, "flags": flags, "question_marks": markers,
-        "status": status, "triggered_mine": triggered,
-        "elapsed_seconds": int(elapsed_seconds),
-    }

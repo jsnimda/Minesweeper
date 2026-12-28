@@ -28,7 +28,7 @@ def test_coverage_uses_actual_pitch_and_separate_board_cell_denominators(complet
     first['provenance']['pitch_sampling']['requested_pitch'] = 49.
     first['provenance']['sampling']['games'][0]['appearance'].update(color_mode='dark', colorfulness='neutral')
     second['provenance']['sampling']['games'][0]['appearance'].update(color_mode='light', colorfulness='vibrant')
-    second['provenance']['generation_mode'] = 'normal'
+    first['provenance']['generation_mode'] = 'balanced'
     second['provenance']['capture_transform']['actual_scale'] = [1., 1.]
     second['provenance']['capture_transform']['resize_factor'] = 1.
     stats = DatasetStatistics()

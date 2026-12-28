@@ -39,13 +39,14 @@ def test_complete_palette_constraints_and_scopes(mode, colorfulness):
         "flag_ink",
         "mine_body",
         "question_mark",
+        "starting_marker",
         "exploded_fill",
         "wrong_flag_cross",
     }
     assert len(result.colors["digit"]) == 8
-    assert sum(map(len, result.colors.values())) == 17
+    assert sum(map(len, result.colors.values())) == 18
     assert all(measurement.passed for measurement in result.measurements)
-    assert len(result.measurements) == 18
+    assert len(result.measurements) == 19
     cross_measurements = {
         measurement.second[0]: measurement
         for measurement in result.measurements
@@ -142,7 +143,7 @@ def test_overrides_and_single_generator_call(monkeypatch):
         if getattr(constraint, "first", None) == "wrong_flag_cross"
     }
     assert cross_constraints == {"revealed": 1.3, "mine_body": 1.3}
-    assert len(call["constraints"]) == 12
+    assert len(call["constraints"]) == 13
     assert call["constraints"][-2].min_ratio == 1.4
     assert call["constraints"][-1] == ColorDistance(within="digit", min_distance=0.05)
     assert (result.style, result.mode, result.colorfulness) == ("windows7", "dark", "custom")
@@ -196,10 +197,10 @@ def test_style_validation_and_default_parameters(style, monkeypatch):
     assert calls[0]["scopes"]["foreground"].chroma == defaults.EXTENDED_FOREGROUND_RANGES["chroma"]
     if style == "classic":
         assert set(calls[0]["roles"]) & {"background", "covered", "revealed"} == {"covered"}
-        assert len(calls[0]["constraints"]) == 8
+        assert len(calls[0]["constraints"]) == 9
         assert all(c.min_ratio == defaults.EXTENDED_MIN_FOREGROUND_CONTRAST for c in calls[0]["constraints"])
     else:
-        assert len(calls[0]["constraints"]) == 11
+        assert len(calls[0]["constraints"]) == 12
         assert calls[0]["constraints"][0].min_ratio == defaults.MIN_BACKGROUND_SURFACE_CONTRAST
         assert calls[0]["constraints"][1].min_ratio == defaults.MIN_SURFACE_CONTRAST
         assert calls[0]["constraints"][2].min_ratio == defaults.EXTENDED_MIN_FOREGROUND_CONTRAST
@@ -264,7 +265,7 @@ def test_classic_shared_surface_and_foreground_constraints(mode, colorfulness):
     result = sample()
     assert result == sample()
     assert result.colors['background'] == result.colors['covered'] == result.colors['revealed']
-    assert len(result.measurements) == 15
+    assert len(result.measurements) == 16
     assert all(m.passed for m in result.measurements)
     for measurement in result.measurements:
         a = result.colors[measurement.first[0]][measurement.first[1]]
@@ -358,10 +359,8 @@ def test_named_sampling(factory, monkeypatch):
         if constraint.first in defaults.SAFE_FOREGROUND_RANGES:
             assert constraint.min_ratio == policy.min_foreground_contrast
     roles, scopes = calls[0]["roles"], calls[0]["scopes"]
-    assert "starting_marker" not in roles and "starting_marker" not in scopes
+    assert "starting_marker" in roles
     for role, bounds in defaults.SAFE_FOREGROUND_RANGES.items():
-        if role == "starting_marker":
-            continue
         scope = scopes[roles[role].scope]
         expected = bounds if factory == ColorPolicy.safe else defaults.EXTENDED_FOREGROUND_RANGES
         assert roles[role].scope == (role if factory == ColorPolicy.safe else "foreground")
@@ -390,8 +389,8 @@ def test_named_real_palettes(factory, mode):
     result = color.sample_color_palette(rng=Random(42), **options)
     assert result == color.sample_color_palette(rng=Random(42), **options)
     scopes = color.build_color_scopes(mode=mode, colorfulness=result.colorfulness, policy=policy)
-    assert "starting_marker" not in result.colors
-    for role in defaults.SAFE_FOREGROUND_RANGES.keys() - {"starting_marker"}:
+    assert "starting_marker" in result.colors
+    for role in defaults.SAFE_FOREGROUND_RANGES.keys():
         assert all(scope_contains(scopes.get(role, scopes["foreground"]), rgb) for rgb in result.colors[role])
     for m in result.measurements:
         assert m.passed

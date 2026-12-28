@@ -8,7 +8,7 @@ from PIL import Image
 import torch
 from torch.utils.data import Dataset
 
-from .config_identity import GENERATOR_REVISION, config_fingerprint
+from .config_identity import SUPPORTED_REVISIONS, config_fingerprint
 from .targets import (PhaseGeometry, critical_occupancy_mask, known_mask_from_metadata,
                       phase_targets, validate_boundary_parameters)
 from ..representation import CHANNEL_COUNT, REPRESENTATION_ID
@@ -46,7 +46,7 @@ class PhaseDataset(Dataset):
         if config.get('generator') != 'phase-grid-v1':
             raise ValueError('missing or incompatible phase dataset format')
         revision = config.get('generator_revision')
-        if type(revision) is not int or revision != GENERATOR_REVISION:
+        if type(revision) is not int or revision not in SUPPORTED_REVISIONS:
             raise ValueError('missing or unsupported generator revision')
         if config.get("config_sha256") != config_fingerprint(config):
             raise ValueError("invalid dataset config fingerprint")

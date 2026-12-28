@@ -137,11 +137,11 @@ def test_recomputes_supervision_context_and_strata(completed_dataset):
     assert stats["strata"]["palette_relationship"]["unavailable"]["boards"] == 2
     assert stats["board_distributions"]["extraction_size"] == {"21": 2}
     assert stats["cell_distributions"]["extraction_size"] == {"21": 111}
-    assert stats["board_distributions"]["generation_mode"] == {"balanced": 2}
+    assert stats["board_distributions"]["generation_mode"] == {"normal": 2}
     assert stats["cell_distributions"]["board_branch"] == {"beginner": 81, "variable": 30}
     assert sum(stats["realized_pitch_xy_px_rounded_6dp_cell_counts"].values()) == 111
     assert stats["board_distributions"]["board_branch"] == {"beginner": 1, "variable": 1}
-    assert stats["board_distributions"]["mine_count"] == {"16": 1, "6": 1}
+    assert stats["board_distributions"]["mine_count"] == {"10": 1, "6": 1}
     assert stats["board_distributions"]["requested_progress"] == {"[80%,90%)": 2}
     assert stats["board_distributions"]["realized_progress"] == {"[0%,10%)": 2}
     assert sum(stats["realized_pitch_xy_px_rounded_6dp"].values()) == 2
@@ -375,7 +375,7 @@ def test_legacy_report_is_validated_and_enriched_without_rewriting(completed_dat
     before = path.read_bytes()
     result = validate_dataset(root, level="extraction")
     assert result["valid"] and result["generation_report"]["statistics_revision"] == 1
-    assert result["statistics"]["cell_distributions"]["generation_mode"] == {"balanced": 111}
+    assert result["statistics"]["cell_distributions"]["generation_mode"] == {"normal": 111}
     assert path.read_bytes() == before
     saved["statistics"]["board_distributions"]["style"]["microsoft"] = 99
     _write(path, saved)
@@ -398,7 +398,7 @@ def test_new_statistics_are_checked_not_just_legacy_fields(completed_dataset):
     root = completed_dataset[0]
     path = root / "generation_report.json"
     saved = _read(path)
-    saved["statistics"]["cell_distributions"]["generation_mode"]["balanced"] = 2
+    saved["statistics"]["cell_distributions"]["generation_mode"]["normal"] = 2
     _write(path, saved)
     result = validate_dataset(root, level="metadata")
     assert not result["valid"]

@@ -40,7 +40,7 @@ def _board(annotations, size, expected):
         raise SourceRejected('Missing board identity or renderer metadata', reason='observation')
     if not isinstance(board.get('style_parameters'), dict):
         raise SourceRejected('Missing renderer style parameters', reason='observation')
-    for key in ('cell_states', 'opened_surfaces'):
+    for key in ('cell_states', 'opened_surfaces', 'starting_markers'):
         matrix = board.get(key)
         if (not isinstance(matrix, list) or len(matrix) != rows
                 or any(not isinstance(row, list) or len(row) != columns for row in matrix)):
@@ -49,6 +49,10 @@ def _board(annotations, size, expected):
         raise SourceRejected('Invalid visible cell state', reason='observation')
     if any(type(v) is not bool for row in board['opened_surfaces'] for v in row):
         raise SourceRejected('Invalid opened surface', reason='observation')
+    if any(type(mark) is not bool or (mark and state != 9)
+           for row, markers in zip(board['cell_states'], board['starting_markers'], strict=True)
+           for state, mark in zip(row, markers, strict=True)):
+        raise SourceRejected('Invalid starting markers', reason='observation')
     grid = board.get('boxes', {}).get('grid')
     if (not isinstance(grid, (list, tuple)) or len(grid) != 4
             or any(type(v) not in (int, float) or not math.isfinite(v) for v in grid) or any(
@@ -100,13 +104,8 @@ def generate_source(*, split, index, attempt, config):
         raise ValueError('Expected a valid split and nonnegative index and attempt')
     seed = sample_attempt_seed(config.seed, split, index, attempt, 'scene')
     rng = random.Random(seed)
-    if config.random_probability:
-        draw = rng.random()
-        random_mode = draw < config.random_probability
-        policy = config.normal_policy() if draw >= config.random_probability and draw < config.random_probability + config.normal_probability else config.sampling
-    else:
-        random_mode = False
-        policy = config.sample_policy(rng)
+    policy = config.sampling
+    random_mode = config.sample_mode(rng) == 'random'
     sampled = (_sample_visual_scene(rng, policy=policy, split=split) if random_mode else
                sample_scene(rng, mode='grid', policy=policy, split=split))
     request = sampled['scene']
@@ -129,7 +128,7 @@ def generate_source(*, split, index, attempt, config):
     native_size = prepared.native_size
     if random_mode:
         cells = generate_visual_board(game['rows'], game['columns'], style=appearance['style'], seed=game['seed'])
-        identity = sha256(json.dumps(list(cells.shape)).encode('ascii') + cells.tobytes()).hexdigest()
+        identity = sha256(json.dumps(list(cells.cells.shape)).encode('ascii') + cells.cells.tobytes() + cells.starting_markers.tobytes()).hexdigest()
 
     def render_native(scales):
         nonlocal resolved, native_board, native_annotations

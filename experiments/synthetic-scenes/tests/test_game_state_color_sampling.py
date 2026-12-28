@@ -236,7 +236,8 @@ def test_windows7_default_flag_matches_explicit_classic():
     pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.board import CellState, generate_game
     from synthetic_scenes.minesweeper.renderer import render_board
-    game = generate_game(rows=1, columns=1, mine_count=0, seed=7)
+    game = generate_game(rows=1, columns=1, mine_count=0, seed=7,
+                         gameplay_options={"starting_marker_probability": 0})
     cells = np.array([[CellState.FLAG]])
     default, before = render_board(game, style='windows7', visible_cells=cells)
     explicit, after = render_board(game, style='windows7', visible_cells=cells, flag_design='classic')

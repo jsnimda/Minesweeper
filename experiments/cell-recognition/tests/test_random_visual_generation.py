@@ -14,13 +14,14 @@ from cell_recognition.dataset.schema import (SavedGenerationConfig, build_annota
 from cell_recognition.dataset.source import generate_source
 
 
-def config_for(style='classic'):
-    config = GenerationConfig(train=2, val=1, test=0, progress=False, normal_probability=0, random_probability=1)
+def config_for(style='classic', weights=None):
+    config = GenerationConfig(train=2, val=1, test=0, progress=False)
     policy = config.sampling
     appearance = replace(policy.appearance, style=replace(policy.appearance.style,
                          board_style_weights={style: 1}, appearance_mode_weights={'default': 1}))
     board = replace(policy.board, board_size_weights={'beginner': 1})
-    return replace(config, sampling=replace(policy, appearance=appearance, board=board))
+    return replace(config, gameplay_mode_weights=weights or {'random': 1},
+                   sampling=replace(policy, appearance=appearance, board=board))
 
 
 @pytest.mark.parametrize('style', ['classic', 'windows7', 'microsoft', 'google', 'flat', 'rounded'])
@@ -45,15 +46,19 @@ def test_source_and_annotation_roundtrip(style):
         validate_annotation(corrupt)
 
 
-def test_saved_old_configuration_and_probability_validation():
-    data = GenerationConfig().to_dict()
-    del data['random_probability']
-    saved = SavedGenerationConfig(data)
-    assert saved.to_dict() == data
-    assert GenerationConfig.from_dict(data).random_probability == 0
-    for random_probability in (-.1, 1, float('nan'), True):
-        with pytest.raises(ValueError, match='random_probability'):
-            GenerationConfig(random_probability=random_probability)
+def test_marker_annotations_roundtrip():
+    config = config_for()
+    image, annotations, p = generate_source(split='train', index=0, attempt=0, config=config)
+    annotation = build_annotation(image, annotations, p, split='train', sample_id='000000',
+                                  config_sha256=config_fingerprint(config), attempt=0)
+    markers = np.asarray(annotation['source']['starting_markers'])
+    assert markers.sum() > 1
+    assert np.all(np.asarray(annotation['source']['cell_states'])[markers] == 9)
+    assert np.all(np.asarray(annotation['targets']['content'])[markers] == 0)
+    assert np.all(np.asarray(annotation['targets']['surface_valid'])[markers])
+    annotation['source']['starting_markers'] = np.zeros_like(markers).tolist()
+    with pytest.raises(ValueError, match='identity'):
+        validate_annotation(annotation)
 
 
 def test_bounded_random_export_and_loading(tmp_path):
@@ -67,6 +72,8 @@ def test_bounded_random_export_and_loading(tmp_path):
     assert 'mine_count' not in stats['board_distributions']
     sample = BoardDataset(root, split='train')[0]
     assert sample.metadata.provenance['generation_mode'] == 'random'
+    assert sample.metadata.starting_markers.any()
+    assert np.all(sample.metadata.visible[sample.metadata.starting_markers] == 9)
     assert sample.extract().flatten().images.shape[0] == 81
     from cell_recognition.data import TorchBoardDataset, NativeBoardDataset
     source = BoardDataset(root, split='train')
@@ -78,22 +85,24 @@ def test_bounded_random_export_and_loading(tmp_path):
 
 def test_mixed_modes_exclude_random_from_gameplay_statistics(tmp_path):
     root = tmp_path / 'mixed'
-    config = replace(config_for(), train=20, val=0, normal_probability=.3, random_probability=.4)
+    config = replace(config_for(weights={'normal': 3, 'random': 4}), train=20, val=0)
     generate_dataset(root, config)
     report = validate_dataset(root, level='metadata')
     assert report['valid']
     stats = report['statistics']['board_distributions']
     modes = stats['generation_mode']
-    assert set(modes) == {'normal', 'balanced', 'random'}
-    assert sum(stats['gameplay_state'].values()) == modes['normal'] + modes['balanced']
-    assert sum(stats['mine_count'].values()) == modes['normal'] + modes['balanced']
+    assert set(modes) == {'normal', 'random'}
+    assert sum(stats['gameplay_state'].values()) == modes['normal']
+    assert sum(stats['mine_count'].values()) == modes['normal']
 
 
 def test_duplicate_visual_identity_is_rejected_across_splits(tmp_path, monkeypatch):
     from cell_recognition.dataset import source
     from cell_recognition.dataset.generator import GenerationExhaustedError
+    from synthetic_scenes.minesweeper.visual_board import VisualBoard
     monkeypatch.setattr(source, 'generate_visual_board',
-                        lambda rows, columns, **kwargs: np.zeros((rows, columns), dtype=np.int8))
+                        lambda rows, columns, **kwargs: VisualBoard(np.zeros((rows, columns), dtype=np.int8),
+                                                                    np.zeros((rows, columns), dtype=bool)))
     config = replace(config_for(), train=1, val=1, max_attempts=2)
     with pytest.raises(GenerationExhaustedError, match='cross_split_board'):
         generate_dataset(tmp_path / 'duplicates', config)

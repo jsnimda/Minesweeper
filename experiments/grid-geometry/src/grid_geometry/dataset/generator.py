@@ -108,7 +108,7 @@ def _generate_one(task, *, config):
         source['requested_game'] = next(w['content'] for w in provenance['requested_scene']['windows']
                                         if w['type'] == 'minesweeper')
         source['native_board'] = {k: board.get(k) for k in ('board_id', 'game_state_id', 'rows', 'columns',
-            'style', 'theme', 'status', 'requested_cell_size', 'resolved_cell_size', 'style_parameters')}
+            'style', 'theme', 'status', 'starting_marker_positions', 'requested_cell_size', 'resolved_cell_size', 'style_parameters')}
     known_box = preprocessing.pop('known_box')
     known_fraction = preprocessing.pop('known_pixel_fraction')
     record = {'known_box': known_box, 'known_pixel_fraction': known_fraction,

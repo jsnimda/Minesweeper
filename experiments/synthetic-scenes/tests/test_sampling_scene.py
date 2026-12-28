@@ -58,10 +58,10 @@ def test_sampled_marker_limit_propagates_to_scene_content():
     base = configured()
     policy = SamplingPolicy(board=base.board, appearance=base.appearance, game_ui=base.game_ui,
                             gameplay={"progress_category_weights": {"mid": 1},
-                                      "question_mark_probability": 1, "question_mark_count_range": (3, 3)})
+                                      "question_mark_probability": 1, "question_mark_ratio_range": (.3, .3)})
     result = sample_game_content(Random(3), policy=policy, board_count=1, split="val", faces=None)
-    assert result["content"]["question_mark_limit"] == 3
-    assert GameContent.model_validate(result["content"]).question_mark_limit == 3
+    assert result["content"]["gameplay_options"]["question_mark_ratio_range"] == (.3, .3)
+    assert GameContent.model_validate(result["content"]).gameplay_options == policy.gameplay.options()
 
 
 def test_capture_extent_and_infeasible_dimensions():
@@ -102,8 +102,8 @@ def test_complete_policy_roundtrip_preserves_saved_snapshot():
 
 @pytest.mark.parametrize("domain,field", [
     ("board", "min_effective_cell_size"), ("board", "use_standard_mine_counts"),
-    ("board", "board_dimension_distribution"), ("gameplay", "generation_mode"),
-    ("gameplay", "question_mark_probability"), ("gameplay", "question_mark_count_range"),
+    ("board", "board_dimension_distribution"), ("gameplay", "remote_flag_probability"),
+    ("gameplay", "question_mark_probability"), ("gameplay", "question_mark_ratio_range"),
     ("capture", "resize_probability"),
 ])
 def test_saved_policy_requires_current_fields(domain, field):
@@ -121,32 +121,9 @@ def test_partial_mapping_construction_keeps_current_defaults():
                             capture={"resize_probability": 0})
     assert policy.board.use_standard_mine_counts is False
     assert policy.board.min_effective_cell_size == SamplingPolicy().board.min_effective_cell_size
-    assert policy.gameplay.generation_mode == "normal"
+    assert "gameplay_mode_weights" not in policy.gameplay.to_dict()
     assert policy.gameplay.question_mark_probability == 0
     assert policy.capture.resize_probability == 0
-
-
-@pytest.mark.parametrize("mode", ["game", "grid", "desktop"])
-def test_generation_mode_propagates_without_random_draws(mode):
-    normal = configured()
-    balanced = SamplingPolicy(appearance=normal.appearance, board=normal.board,
-                              gameplay={"progress_category_weights": {"hidden": 1},
-                                        "generation_mode": "balanced"},
-                              game_ui=normal.game_ui, desktop=normal.desktop,
-                              capture=normal.capture)
-    normal_rng, balanced_rng = Random(14), Random(14)
-    a = sample_scene(normal_rng, mode=mode, policy=normal, split="train", faces=None)
-    b = sample_scene(balanced_rng, mode=mode, policy=balanced, split="train", faces=None)
-    assert normal_rng.getstate() == balanced_rng.getstate()
-    for result, expected in ((a, "normal"), (b, "balanced")):
-        assert result["scene"]["windows"][0]["content"]["generation_mode"] == expected
-        assert result["metadata"]["games"][0]["generation_mode"] == expected
-        SceneSpec.model_validate(result["scene"])
-    a["scene"]["windows"][0]["content"].pop("generation_mode")
-    b["scene"]["windows"][0]["content"].pop("generation_mode")
-    a["metadata"]["games"][0].pop("generation_mode")
-    b["metadata"]["games"][0].pop("generation_mode")
-    assert a == b
 
 
 def test_historical_generation_policy_is_not_silently_replayed():

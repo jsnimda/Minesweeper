@@ -45,7 +45,7 @@ def sample_appearance(rng: Random, *, split, faces=None, policy: AppearancePolic
         appearance["palette_override"] = {
             role: _hex(colors[role][0]) for role in (
                 "covered", "revealed", "flag_fill", "flag_ink", "mine_body",
-                "question_mark", "exploded_fill", "wrong_flag_cross",
+                "starting_marker", "question_mark", "exploded_fill", "wrong_flag_cross",
             )
         }
         appearance["digit_palette"] = [_hex(rgb) for rgb in colors["digit"]]

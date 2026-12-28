@@ -3,7 +3,8 @@ from hashlib import sha256
 import json
 
 
-GENERATOR_REVISION = 14
+GENERATOR_REVISION = 15
+SUPPORTED_REVISIONS = (14, GENERATOR_REVISION)
 POLICY_FIELDS = ("experiment", "generator_revision", "train", "val", "test", "seed",
                  "augment", "max_attempts", "scene_details", "sampling_scope", "classes", "source_policy")
 

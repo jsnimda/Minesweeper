@@ -38,8 +38,7 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
         if numeric is not None:
             fields["numeric_appearance"] = numeric
         numeric_metadata["numeric_appearance_mode"] = "mixed" if numeric is not None else "default"
-    if "question_mark_limit" in gameplay:
-        content["question_mark_limit"] = gameplay["question_mark_limit"]
+    content["gameplay_options"] = gameplay["gameplay_options"]
     result = {
         "content": content,
         "metadata": {

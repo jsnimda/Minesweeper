@@ -6,6 +6,7 @@ import math
 
 from tqdm.auto import tqdm
 from synthetic_scenes.generation import sample_attempt_seed
+from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
 
 from .crops import input_size, validate_display
 from .generation_config import GenerationConfig, SPLITS, sample_assignments
@@ -15,6 +16,18 @@ from .loader import NumericDataset
 def _read_configuration(data):
     """Translate legacy numeric metadata only for read-only dataset verification."""
     sampling = data["sampling"]
+    if "generation_mode" in sampling["gameplay"]:
+        data = deepcopy(data)
+        sampling = data["sampling"]
+        gameplay = sampling["gameplay"]
+        if gameplay.pop("generation_mode") != "normal":
+            raise ValueError("Invalid historical numeric gameplay mode")
+        bounds = gameplay.pop("question_mark_count_range")
+        if (not isinstance(bounds, (tuple, list)) or len(bounds) != 2
+                or any(type(x) is not int or x < 1 for x in bounds) or bounds[0] > bounds[1]):
+            raise ValueError("Invalid historical question mark count range")
+        # Numeric verification uses the saved assignments and crops, without replaying games.
+        sampling["gameplay"] = GameplayPolicy(**gameplay).to_dict()
     if "min_native_size" in sampling["board"]:
         data = deepcopy(data)
         board = data["sampling"]["board"]

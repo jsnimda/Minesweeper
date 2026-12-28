@@ -19,7 +19,7 @@ from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
 def _fake_pipeline(monkeypatch, *, target=13.6):
     calls = []
     def sample(rng, *, mode, policy, split):
-        calls.append(('sample', mode, split, policy.gameplay.generation_mode))
+        calls.append(('sample', mode, split, 'normal'))
         game = {'rows': 2, 'columns': 3, 'mine_count': 1, 'status': 'active',
                 'progress': .5, 'seed': rng.getrandbits(64),
                 'appearance': {'cell_size': 10, 'style': 'classic'}}
@@ -31,10 +31,11 @@ def _fake_pipeline(monkeypatch, *, target=13.6):
     def render(prepared, **kwargs):
         calls.append(('render', kwargs))
         board = {'rows': 2, 'columns': 3, 'board_id': 'board-a', 'game_state_id': 'state-a',
-                 'status': 'active', 'generation_mode': 'balanced', 'style': 'classic', 'theme': 'default',
+                 'status': 'active', 'generation_mode': 'normal', 'style': 'classic', 'theme': 'default',
                  'style_parameters': {'pitch_x': 10, 'pitch_y': 10, 'gap': 0}, 'boxes': {'grid': (0, 0, 30, 20)},
                  'x_edges': [0., 10., 20., 30.], 'y_edges': [0., 10., 20.],
                  'cell_states': [[0, 1, 9], [9, 9, 10]],
+                 'starting_markers': [[False] * 3 for _ in range(2)],
                  'opened_surfaces': [[True, True, False], [False, False, False]]}
         return Image.new('RGB', (30, 20)), {'mode': 'grid'}, {'boards': [board], 'size': (30, 20)}
     def capture(image, annotations, **kwargs):
@@ -50,7 +51,7 @@ def _fake_pipeline(monkeypatch, *, target=13.6):
 
 
 def _unrestricted_config():
-    config = GenerationConfig(normal_probability=0, random_probability=0)
+    config = GenerationConfig(gameplay_mode_weights={'normal': 1})
     board = replace(config.sampling.board, min_effective_cell_size=None)
     return replace(config, sampling=replace(config.sampling, board=board))
 
@@ -62,7 +63,7 @@ def test_determinism_capture_and_board_annotations(monkeypatch):
     second = source.generate_source(split='val', index=5, attempt=2, config=config)
     image, annotations, provenance = first
     assert (image.tobytes(), annotations, provenance) == (second[0].tobytes(), second[1], second[2])
-    assert calls[0] == ('sample', 'grid', 'val', 'balanced')
+    assert calls[0] == ('sample', 'grid', 'val', 'normal')
     assert len([call for call in calls if call[0] == 'capture']) == 2
     assert calls[2] == ('render', {'details': ('scene', 'cell')})
     assert provenance['attempt_seed'] == sample_attempt_seed(config.seed, 'val', 5, 2, 'scene')
@@ -83,11 +84,11 @@ def test_shared_sampling_fitting_and_renderer(monkeypatch):
         splits.append(split)
         return {'appearance': {'style': 'classic'}, 'metadata': {'test': split}}
     monkeypatch.setattr(shared_scene, 'sample_appearance', appearance)
-    config = GenerationConfig(normal_probability=0, random_probability=0)
+    config = GenerationConfig(gameplay_mode_weights={'normal': 1})
     image, annotations, info = source.generate_source(split='test', index=8, attempt=0, config=config)
     board = annotations['boards'][0]
     assert splits == ['test'] and len(annotations['boards']) == 1
-    assert board['generation_mode'] == 'balanced'
+    assert board['generation_mode'] == 'normal'
     assert board['x_edges'][0] == board['y_edges'][0] == 0
     assert board['x_edges'][-1] == pytest.approx(image.width)
     assert board['y_edges'][-1] == pytest.approx(image.height)
@@ -126,7 +127,7 @@ def test_incomplete_board_and_budget_rejected(monkeypatch):
     with pytest.raises(source.SourceRejected, match='boundaries'):
         source.generate_source(split='train', index=0, attempt=0, config=_unrestricted_config())
     _fake_pipeline(monkeypatch, target=20.)
-    config = replace(GenerationConfig(), standalone_source_budget={'max_dimension': 40, 'max_pixels': 1600})
+    config = replace(GenerationConfig(gameplay_mode_weights={'normal': 1}), standalone_source_budget={'max_dimension': 40, 'max_pixels': 1600})
     with pytest.raises(source.SourceRejected) as error:
         source.generate_source(split='train', index=0, attempt=0, config=config)
     assert error.value.reason == 'source_budget'
@@ -134,7 +135,7 @@ def test_incomplete_board_and_budget_rejected(monkeypatch):
 
 def test_capture_budget_rejection_before_resize(monkeypatch):
     calls = _fake_pipeline(monkeypatch, target=20.)
-    config = GenerationConfig(standalone_source_budget={'max_dimension': 50, 'max_pixels': 2500})
+    config = GenerationConfig(gameplay_mode_weights={'normal': 1}, standalone_source_budget={'max_dimension': 50, 'max_pixels': 2500})
     with pytest.raises(source.SourceRejected) as error:
         source.generate_source(split='train', index=0, attempt=0, config=config)
     assert error.value.reason == 'source_budget'
@@ -146,7 +147,7 @@ def test_capture_budget_rejection_before_resize(monkeypatch):
 def test_real_gapped_render_uses_full_lattice(monkeypatch, style, target):
     from cell_recognition.dataset.schema import build_annotation, config_fingerprint, validate_annotation
     from cell_recognition.dataset.schema import source_input_size
-    config = GenerationConfig(normal_probability=0, random_probability=0)
+    config = GenerationConfig(gameplay_mode_weights={'normal': 1})
     policy = config.sampling
     board = replace(policy.board, board_size_weights={'beginner': 1})
     gameplay = replace(policy.gameplay, progress_category_weights={'finished': 1}, finished_status_weights={'won': 1})
@@ -173,16 +174,15 @@ def test_real_gapped_render_uses_full_lattice(monkeypatch, style, target):
 def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, height, probability):
     from cell_recognition.dataset.generator import _manifest
     from cell_recognition.dataset.schema import build_annotation, validate_annotation
-    config = GenerationConfig(normal_probability=1, random_probability=0)
+    config = GenerationConfig(gameplay_mode_weights={'normal': 1})
     policy = config.sampling
     board = replace(policy.board, board_size_weights={'beginner': 1})
-    gameplay = replace(config.normal_gameplay,
+    gameplay = replace(config.sampling.gameplay,
                        progress_category_weights={'hidden' if status == 'new' else 'finished': 1},
                        finished_status_weights={'lost' if status == 'lost' else 'won': 1})
     appearance = replace(policy.appearance, style=replace(policy.appearance.style,
                          board_style_weights={'classic': 1}, appearance_mode_weights={'default': 1}))
-    config = replace(config, normal_gameplay=gameplay,
-                     sampling=replace(policy, board=board, appearance=appearance,
+    config = replace(config, sampling=replace(policy, board=board, gameplay=gameplay, appearance=appearance,
                                       legibility=LegibilityPolicy(probability, height, False)))
     monkeypatch.setattr(pitch_capture, 'sample_target_pitch', lambda *args, **kwargs: 13.6)
     image, annotations, provenance = source.generate_source(split='train', index=0, attempt=0, config=config)

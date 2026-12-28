@@ -126,6 +126,7 @@ def _render_complete(rng, category, mode, config):
         "resolved_scene": resolved,
         "sampling": sampled["metadata"],
         "capture": annotations["augmentations"][-1],
+        "starting_marker_positions": board.get("starting_marker_positions", []),
         "board": {key: board[key] for key in (
             "board_id", "game_state_id", "requested_cell_size", "resolved_cell_size", "style_parameters",
         )},

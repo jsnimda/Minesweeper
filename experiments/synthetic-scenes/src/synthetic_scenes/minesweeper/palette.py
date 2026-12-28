@@ -17,6 +17,7 @@ class BoardPalette(BaseModel):
 
     covered: RGB | None = None
     revealed: RGB | None = None
+    starting_marker: RGB | None = None
     question_mark: RGB | None = None
     flag_fill: RGB | None = None
     flag_ink: RGB | None = None
@@ -44,6 +45,6 @@ class BoardPalette(BaseModel):
 
     def symbol_overrides(self) -> dict[str, str]:
         return self.model_dump(
-            include={'question_mark', 'flag_fill', 'flag_ink', 'mine_body', 'exploded_fill', 'wrong_flag_cross'},
+            include={'starting_marker', 'question_mark', 'flag_fill', 'flag_ink', 'mine_body', 'exploded_fill', 'wrong_flag_cross'},
             exclude_none=True,
         )

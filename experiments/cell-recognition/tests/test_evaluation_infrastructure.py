@@ -337,7 +337,7 @@ def test_adaptive_saved_evaluation_and_gallery(experiment_config, tmp_path, monk
     strata = grouped_metrics(result.reports['val'], metadata)['saved']
     assert strata['extraction_size']['21×21']['boards'] == 2
     assert strata['extraction_size']['14×14']['boards'] == 1
-    assert strata['generation_mode']['balanced']['boards'] == 3
+    assert strata['generation_mode']['normal']['boards'] == 3
     gallery = EvaluationGallery(result, 'val')
     for i in range(3):
         gallery._load(i, extract=True)

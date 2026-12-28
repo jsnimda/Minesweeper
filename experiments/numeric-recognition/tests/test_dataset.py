@@ -479,3 +479,17 @@ def test_legacy_numeric_configuration_reader():
     assert restored.legibility.minimum_glyph_height(False) is None
     assert restored.legibility.minimum_glyph_height(True) == 5.
     assert "resolution" in board
+
+
+def test_read_historical_gameplay_configuration():
+    from numeric_recognition.dataset.validation import _read_configuration
+
+    data = preset('smoke').to_dict()
+    old = data['sampling']['gameplay']
+    for key in ('starting_marker_probability', 'remote_click_probability',
+                'remote_flag_probability', 'no_flag_probability', 'flag_rate_range',
+                'wrong_flag_probability', 'wrong_flag_ratio_range', 'question_mark_ratio_range'):
+        del old[key]
+    old.update(generation_mode='normal', question_mark_probability=.1, question_mark_count_range=[1, 3])
+    assert _read_configuration(data).sampling.gameplay.question_mark_probability == .1
+    assert old['question_mark_count_range'] == [1, 3]

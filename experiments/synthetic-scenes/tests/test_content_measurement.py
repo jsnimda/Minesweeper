@@ -42,7 +42,7 @@ def test_logical_game_fields_are_forwarded_once(monkeypatch, marker_request, cou
     assert render.game_from_content(spec) == 'game'
     assert calls == [dict(rows=4, columns=5, mine_count=3, status='active', progress=.4,
                           seed=4, elapsed_seconds=1234, mode='targeted', target_number=2,
-                          question_mark_count=count, question_mark_limit=limit)]
+                          gameplay_options=None, question_mark_count=count, question_mark_limit=limit)]
 
 
 @pytest.mark.usefixtures("prepared_fonts")
