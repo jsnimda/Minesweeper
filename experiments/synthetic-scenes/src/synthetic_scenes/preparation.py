@@ -21,7 +21,7 @@ class PreparedScene:
 
 
 def prepare_scene(specification, *, capture_parameters, minimum_cell_size, minimum_fit_size,
-                  native_budget, captured_budget=None, capture_enabled=True, sampling_metadata=None):
+                  native_budget, captured_budget=None, capture_enabled=True, sampling_metadata=None, board_policy=None):
     """Fit a sampled scene and reject expected infeasibility before rendering pixels.
 
     The specification is fitted in place, matching the existing dataset workflows.
@@ -79,7 +79,8 @@ def prepare_scene(specification, *, capture_parameters, minimum_cell_size, minim
             appearance = game["appearance"]
             logical = plan[index]["cell_size"] if plan is not None else appearance["cell_size"]
             validate_fitted_size(appearance, logical, sampled.get("minimum_glyph_height"),
-                                 cap=resolution_cap(game["rows"], game["columns"]), display_scale=display)
+                                 cap=resolution_cap(game["rows"], game["columns"], policy=board_policy),
+                                 board_policy=board_policy, display_scale=display)
     if not meets_minimum_effective_cell_size(specification, minimum_cell_size, window_plan=plan,
                                              native_size=native, resize_factor=factor):
         raise SourceRejected('Effective cell size is below the minimum', reason='effective_cell_size')

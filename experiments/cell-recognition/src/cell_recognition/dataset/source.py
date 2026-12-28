@@ -15,7 +15,6 @@ from synthetic_scenes.sampling.legibility import sample_legibility, ensure_nativ
 
 from synthetic_scenes.pitch_capture import capture_grid
 from synthetic_scenes.image_geometry import within_image_budget
-from synthetic_scenes.sampling.constants.board import MIN_NATIVE_SIZE
 from synthetic_scenes.preparation import prepare_scene, render_prepared
 from synthetic_scenes.source_rejection import SourceRejected
 from synthetic_scenes.generation import sample_attempt_seed
@@ -85,7 +84,7 @@ def _sample_visual_scene(rng, *, policy, split):
                            'appearance': appearance['metadata'],
                            **sample_legibility(policy.legibility, seed)}],
                 'capture': capture['metadata']}
-    ensure_native_size(content, metadata["games"][0], rng=rng)
+    ensure_native_size(content, metadata["games"][0], rng=rng, board_policy=policy.board)
     return {'scene': scene, 'capture': capture['parameters'], 'metadata': metadata}
 
 
@@ -121,7 +120,7 @@ def generate_source(*, split, index, attempt, config):
     try:
         prepared = prepare_scene(request, capture_parameters=sampled['capture'],
                                  minimum_cell_size=None,
-                                 minimum_fit_size=MIN_NATIVE_SIZE, sampling_metadata=sampled["metadata"],
+                                 minimum_fit_size=policy.board.min_native_size, sampling_metadata=sampled["metadata"], board_policy=policy.board,
                                  native_budget=budget, capture_enabled=False)
     except SourceRejected as exc:
         if exc.reason == 'placement':

@@ -1,5 +1,4 @@
 """Sample detection scenes with shared policies and existing fitting rules."""
-from synthetic_scenes.sampling.constants.board import MIN_NATIVE_SIZE
 from copy import deepcopy
 import random
 
@@ -47,13 +46,13 @@ def sample_scene(seed=42, *, sampling_metadata=None, config=None, split='train',
         sampling_metadata['attempt'].update(game_count=len(games), boards=[
             {'rows': g['rows'], 'columns': g['columns'], 'appearance': deepcopy(g['appearance'])}
             for g in games])
-    minimum = MIN_NATIVE_SIZE
+    minimum = config.policy.board.min_native_size
     if prepared is not None:
         prepared['request'] = request
     result = prepare_scene(request, capture_parameters=sampled['capture'],
                            minimum_cell_size=config.policy.board.min_effective_cell_size,
                            minimum_fit_size=minimum, native_budget=config.standalone_image_budget,
-                           capture_enabled=capture_enabled, sampling_metadata=metadata)
+                           capture_enabled=capture_enabled, sampling_metadata=metadata, board_policy=config.policy.board)
     apply_scene_legibility(request, metadata, result.actual_scale)
     if prepared is not None:
         prepared['scene'] = result

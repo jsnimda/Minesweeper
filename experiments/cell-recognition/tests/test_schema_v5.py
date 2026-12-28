@@ -188,7 +188,7 @@ def test_saved_capture_rejects_invalid_probability(record_v5, probability):
 def test_saved_policy_rejects_modified_resolution(record_v5):
     manifest, _ = record_v5
     data = manifest["generation_config"]
-    data["sampling"]["board"]["resolution"]["native_minimum"] = 8
+    data["sampling"]["board"]["min_native_size"] = 64
     with pytest.raises(ValueError, match="target pitch"):
         SavedGenerationConfig(data)
 
@@ -277,7 +277,8 @@ def test_previous_export_remains_readable(record_v5):
     data = manifest["generation_config"]
     data.update(native_probability=.5, pitch_distribution=[[16, 24, 1]])
     board = data["sampling"]["board"]
-    del board["resolution"], board["target_pitch"]
+    _legacy_policy(data)
+    del board["target_pitch"]
     board["cell_size_distribution"] = {"small": {"range": [8, 19], "weight": 1}}
     provenance = annotation["provenance"]
     provenance["sampling"]["games"][0]["board"]["cell_size_category"] = "small"
@@ -286,4 +287,43 @@ def test_previous_export_remains_readable(record_v5):
     validate_annotation(annotation, manifest=manifest)
     provenance["pitch_sampling"]["path"] = "native"
     with pytest.raises(ValueError, match="unit scale"):
+        validate_annotation(annotation, manifest=manifest)
+
+def _legacy_policy(data):
+    board = data["sampling"]["board"]
+    for name in ("min_native_size", "min_target_pitch", "native_cell_size_distribution", "target_pitch_distribution", "resolution_caps"):
+        del board[name]
+    data["sampling"]["legibility"] = {"probability": 0., "glyph_mode": "extended"}
+
+
+def test_v8_snapshot_remains_readable(record_v5):
+    manifest, annotation = record_v5
+    manifest["provenance"]["generator_revision"] = "cell-recognition-board-export-v8"
+    data = manifest["generation_config"]
+    _legacy_policy(data)
+    data["sampling"]["board"]["resolution"] = {
+        "native_minimum": 10, "target_minimum": {"safe": 10, "extended": 8},
+        "bands": [[8, 10], [10, 12], [12, 16], [16, 24], [24, 32], [32, 48], [48, 64]],
+        "caps": [[19, 64], [39, 48], [69, 32], [100, 24]],
+    }
+    manifest["config_sha256"] = annotation["config_sha256"] = config_fingerprint(_Snapshot(data))
+    validate_annotation(annotation, manifest=manifest)
+    manifest["provenance"]["generator_revision"] = "cell-recognition-board-export-v9"
+    with pytest.raises(ValueError, match="generator revision"):
+        validate_manifest(manifest)
+
+
+@pytest.mark.parametrize("field,band", [
+    ("native_cell_size_distribution", [16, 24]),
+    ("target_pitch_distribution", [16, 24]),
+])
+def test_saved_distributions_exclude_disabled_bands(record_v5, field, band):
+    manifest, annotation = record_v5
+    data = manifest["generation_config"]
+    entries = data["sampling"]["board"][field]
+    for entry in entries:
+        if list(entry[0]) == band:
+            entry[1] = 0
+    manifest["config_sha256"] = annotation["config_sha256"] = config_fingerprint(_Snapshot(data))
+    with pytest.raises(ValueError, match="outside"):
         validate_annotation(annotation, manifest=manifest)

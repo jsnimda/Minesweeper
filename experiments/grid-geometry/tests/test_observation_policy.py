@@ -207,6 +207,6 @@ def test_shared_legibility_snapshot_round_trip():
     assert config.policy.legibility.probability == .5
     off = replace(config, policy=replace(config.policy, legibility=LegibilityPolicy(0.)))
     data = off.to_dict()
-    assert data['policy']['legibility'] == {'probability': 0.}
+    assert data['policy']['legibility'] == {'probability': 0., 'min_glyph_height': 5., 'glyph_requires_symbol_activation': True}
     assert GeometrySamplingConfig.from_dict(data).to_dict() == data
     assert config_fingerprint({'sampling': config.to_dict()}) != config_fingerprint({'sampling': data})

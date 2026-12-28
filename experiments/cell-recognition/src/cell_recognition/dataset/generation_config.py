@@ -20,8 +20,8 @@ from .constants import PRESETS, PRESET_SEEDS, SPLITS, SYMBOL_LEGIBILITY_PROBABIL
 def default_sampling_policy() -> SamplingPolicy:
     """Return the cell dataset's overrides of the shared sampling defaults."""
     return SamplingPolicy(
-        legibility=LegibilityPolicy(glyph_mode="extended", probability=SYMBOL_LEGIBILITY_PROBABILITY),
-        board=BoardPolicy(mine_density_range=(.20, .40), use_standard_mine_counts=False,
+        legibility=LegibilityPolicy.extended(probability=SYMBOL_LEGIBILITY_PROBABILITY),
+        board=BoardPolicy.extended(mine_density_range=(.20, .40), use_standard_mine_counts=False,
                           target_pitch=True, min_effective_cell_size=None),
         game_ui=GameUIPolicy(game_zoom_weights={1.: 1}),
         capture=CapturePolicy(resize_probability=0., jpeg_quality_weights={None: 1}),

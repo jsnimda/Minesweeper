@@ -30,26 +30,29 @@ def apply_scene_legibility(scene, metadata, capture_scale):
             game["appearance"]["legibility_capture_scale"] = list(capture_scale)
 
 
-def ensure_native_size(game, sampled, *, rng, display_scale=1.):
+def ensure_native_size(game, sampled, *, rng, board_policy=None, display_scale=1.):
     """Keep the sampled appearance and try larger logical sizes within the native cap."""
     from synthetic_scenes.minesweeper.geometry import drawing_scale, effective_cell_size
     from synthetic_scenes.minesweeper.renderer import glyph_diagnostics
     from synthetic_scenes.source_rejection import SourceRejected
     from .board import resolution_cap, sample_native_size
-    from .constants.board import MIN_NATIVE_SIZE
+    from .policies.board import BoardPolicy
+
+    if board_policy is None:
+        board_policy = BoardPolicy()
 
     appearance = game["appearance"]
     zoom = drawing_scale(appearance["zoom"], display_scale)
-    cap = resolution_cap(game["rows"], game["columns"])
+    cap = resolution_cap(game["rows"], game["columns"], policy=board_policy)
     minimum = sampled["minimum_glyph_height"]
     initial = appearance["cell_size"]
     attempts = 0
     # Apply zoom and display scaling before checking the native body.
-    candidates = [n for n in range(MIN_NATIVE_SIZE, cap + 1)
-                  if MIN_NATIVE_SIZE <= effective_cell_size(n, zoom) <= cap]
+    candidates = [n for n in range(board_policy.min_native_size, cap + 1)
+                  if board_policy.min_native_size <= effective_cell_size(n, zoom) <= cap]
     start = initial
     if candidates and initial not in candidates:
-        start = sample_native_size(rng, cap, lower=candidates[0], upper=candidates[-1])
+        start = sample_native_size(rng, cap, policy=board_policy, lower=candidates[0], upper=candidates[-1])
     for logical in candidates:
         if logical < start:
             continue
@@ -77,15 +80,18 @@ def ensure_native_size(game, sampled, *, rng, display_scale=1.):
     raise error
 
 
-def validate_fitted_size(appearance, logical, minimum, *, cap, display_scale=1.):
+def validate_fitted_size(appearance, logical, minimum, *, cap, board_policy=None, display_scale=1.):
     from synthetic_scenes.minesweeper.geometry import drawing_scale, effective_cell_size
     from synthetic_scenes.minesweeper.renderer import glyph_diagnostics
     from synthetic_scenes.source_rejection import SourceRejected
-    from .constants.board import MIN_NATIVE_SIZE
+    from .policies.board import BoardPolicy
+
+    if board_policy is None:
+        board_policy = BoardPolicy()
 
     size = effective_cell_size(logical, drawing_scale(appearance.get("zoom", 1.), display_scale))
-    if not MIN_NATIVE_SIZE <= size <= cap:
-        raise SourceRejected(f"Fitted native body {size}px outside {MIN_NATIVE_SIZE}–{cap}px",
+    if not board_policy.min_native_size <= size <= cap:
+        raise SourceRejected(f"Fitted native body {size}px outside {board_policy.min_native_size}–{cap}px",
                              reason="native_legibility")
     if minimum is not None and not glyph_diagnostics(appearance, size, minimum)["minimum_met"]:
         raise SourceRejected("Fitted native glyph height below minimum", reason="native_legibility")

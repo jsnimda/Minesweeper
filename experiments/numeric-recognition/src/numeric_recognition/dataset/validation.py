@@ -1,5 +1,6 @@
 """Read-only verification of exported numeric datasets."""
 
+from copy import deepcopy
 from pathlib import Path
 import math
 
@@ -11,12 +12,42 @@ from .generation_config import GenerationConfig, SPLITS, sample_assignments
 from .loader import NumericDataset
 
 
+def _read_configuration(data):
+    """Translate legacy numeric metadata only for read-only dataset verification."""
+    sampling = data["sampling"]
+    if "resolution" not in sampling["board"]:
+        return GenerationConfig.from_dict(data)
+
+    data = deepcopy(data)
+    sampling = data["sampling"]
+    board = sampling["board"]
+    snapshot = board.pop("resolution")
+    limits = dict(snapshot["caps"])
+    categories = board["board_dimension_distribution"]
+    if (board["target_pitch"] or len(limits) != len(snapshot["caps"])
+            or set(limits) != {item["range"][1] for item in categories.values()}):
+        raise ValueError("Incompatible historical numeric resolution policy")
+    board.update(min_native_size=snapshot["native_minimum"],
+                 min_target_pitch=snapshot["target_minimum"]["safe"],
+                 native_cell_size_distribution=[[band, 1] for band in snapshot["bands"]
+                                                if band[0] >= snapshot["native_minimum"]],
+                 target_pitch_distribution=[[band, 1] for band in snapshot["bands"]],
+                 resolution_caps={name: limits[item["range"][1]] for name, item in categories.items()})
+    legibility = sampling["legibility"]
+    mode = legibility.pop("glyph_mode", None)
+    heights = {None: 5., "off": None, "safe": 8., "extended": 5.}
+    if mode not in heights:
+        raise ValueError("Invalid historical glyph mode")
+    legibility.update(min_glyph_height=heights[mode], glyph_requires_symbol_activation=mode is None)
+    return GenerationConfig.from_dict(data)
+
+
 def validate_dataset(root, *, verify_images=True, progress=True):
     """Validate saved settings, assignments, seed isolation, crops and optionally PNGs."""
     root = Path(root)
     datasets = {split: NumericDataset(root, split) for split in SPLITS}
     descriptor = datasets['train'].descriptor
-    config = GenerationConfig.from_dict(descriptor['configuration'])
+    config = _read_configuration(descriptor['configuration'])
     source_seeds = set()
     sizes = {}
     for split, dataset in datasets.items():

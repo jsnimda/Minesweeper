@@ -43,8 +43,19 @@ def _padded_extent(native, gap):
     return native + gap + gap % 2
 
 
-def _saved_cap(resolution, rows, columns):
-    caps = resolution["caps"]
+def _saved_cap(board, rows, columns):
+    if "resolution" not in board:
+        longest = max(rows, columns)
+        ranges = sorted((item["range"], name) for name, item in board["board_dimension_distribution"].items())
+        for (low, high), name in ranges:
+            if low <= longest <= high:
+                return board["resolution_caps"][name]
+        if longest < ranges[0][0][0]:
+            return board["resolution_caps"][ranges[0][1]]
+        if longest > ranges[-1][0][1]:
+            return board["resolution_caps"][ranges[-1][1]]
+        raise ValueError("Board dimension falls between resolution categories")
+    caps = board["resolution"]["caps"]
     return next((cap for limit, cap in caps if max(rows, columns) <= limit), caps[-1][1])
 
 
@@ -55,7 +66,8 @@ def extraction_size(pitch_x, pitch_y):
 
 SCHEMA_VERSION = 5
 PREVIOUS_GENERATOR_REVISION = "cell-recognition-board-export-v7"
-GENERATOR_REVISION = "cell-recognition-board-export-v8"
+SNAPSHOT_GENERATOR_REVISION = "cell-recognition-board-export-v8"
+GENERATOR_REVISION = "cell-recognition-board-export-v9"
 EVALUATION_POLICY = "synthetic_board_identity"
 INCOMPLETE_MARKER = "_INCOMPLETE"
 
@@ -151,13 +163,13 @@ def validate_manifest(manifest: dict) -> "SavedGenerationConfig":
             "dataset provenance")
     for name in ("generator_revision", "renderer_revision", "source_revision"):
         _text(provenance[name], name)
-    if provenance["generator_revision"] not in (GENERATOR_REVISION, PREVIOUS_GENERATOR_REVISION):
+    if provenance["generator_revision"] not in (GENERATOR_REVISION, SNAPSHOT_GENERATOR_REVISION, PREVIOUS_GENERATOR_REVISION):
         raise ValueError('schema 5 requires the current generator revision')
     if type(provenance["environment"]) is not dict or not provenance["environment"]:
         raise ValueError("environment must describe the generation environment")
 
     config = SavedGenerationConfig(manifest["generation_config"])
-    if config.historical != (provenance["generator_revision"] == PREVIOUS_GENERATOR_REVISION):
+    if config.generator_revision != provenance["generator_revision"]:
         raise ValueError("Generation policy disagrees with generator revision")
     if manifest["config_sha256"] != config_fingerprint(config):
         raise ValueError("config_sha256 does not match generation_config")
@@ -352,6 +364,53 @@ def _validate_gameplay_policy(gameplay, mode):
     _range(gameplay['question_mark_probability'], (0, 1), 'question_mark_probability')
 
 
+def _validate_resolution(board, legibility):
+    _fields(legibility, "probability min_glyph_height glyph_requires_symbol_activation", "legibility policy")
+    height = legibility["min_glyph_height"]
+    if height is not None:
+        _number(height, "min_glyph_height")
+        if height <= 0:
+            raise ValueError("Invalid glyph height")
+    if type(legibility["glyph_requires_symbol_activation"]) is not bool:
+        raise ValueError("Invalid glyph activation")
+    native, pitch = board["min_native_size"], board["min_target_pitch"]
+    _integer(native, "min_native_size", 1)
+    _number(pitch, "min_target_pitch")
+    caps = board["resolution_caps"]
+    categories = board["board_dimension_distribution"]
+    if (board["target_pitch"] is not True or pitch <= 0 or not caps
+            or type(caps) is not dict or type(categories) is not dict or caps.keys() != categories.keys()):
+        raise ValueError("Invalid target pitch policy")
+    for cap in caps.values():
+        _integer(cap, "resolution cap", 1)
+    for name, minimum in (("native_cell_size_distribution", native), ("target_pitch_distribution", pitch)):
+        entries = board[name]
+        if not isinstance(entries, (list, tuple)) or not entries:
+            raise ValueError(f"Invalid {name}")
+        bands = []
+        for band, weight in entries:
+            lo, hi = _size(band, name)
+            _range(weight, (0, math.inf), name)
+            if lo >= hi:
+                raise ValueError(f"Invalid {name} band")
+            bands.append((lo, hi))
+        bands.sort()
+        if any(a[1] > b[0] for a, b in zip(bands, bands[1:])):
+            raise ValueError(f"Overlapping {name} bands")
+        _number(sum(weight for _, weight in entries), name)
+        if any(not any(weight > 0 and lo >= minimum and hi <= cap for (lo, hi), weight in entries)
+               for cap in caps.values()):
+            raise ValueError(f"Invalid target pitch or native size policy: no eligible {name} band")
+    for item in categories.values():
+        _fields(item, "weight range", "board dimension category")
+        _range(item["weight"], (0, math.inf), "dimension weight")
+    if not any(item["weight"] > 0 for item in categories.values()):
+        raise ValueError("No enabled board dimension category")
+    ranges = sorted(_size(item["range"], "dimension range") for item in categories.values())
+    if any(lo > hi for lo, hi in ranges) or any(a[1] >= b[0] for a, b in zip(ranges, ranges[1:])):
+        raise ValueError("Invalid board dimension ranges")
+
+
 class SavedGenerationConfig:
     """Validate the saved envelope without reimplementing shared policy classes."""
 
@@ -381,10 +440,20 @@ class SavedGenerationConfig:
             _integer(budget[name], name, 1)
         policy = data['sampling']
         _fields(policy, 'appearance board gameplay game_ui desktop capture', 'sampling policy', optional=('legibility',))
-        if 'legibility' in policy:
+        board = policy['board']
+        self.generator_revision = (PREVIOUS_GENERATOR_REVISION if self.historical else
+                                   SNAPSHOT_GENERATOR_REVISION if 'resolution' in board else GENERATOR_REVISION)
+        if 'resolution_bands' in board:
+            raise ValueError("Obsolete resolution policy")
+        if self.generator_revision != GENERATOR_REVISION and any(
+                name in board for name in ('min_native_size', 'min_target_pitch', 'native_cell_size_distribution',
+                                           'target_pitch_distribution', 'resolution_caps')):
+            raise ValueError("Mixed resolution policies")
+        if 'legibility' in policy and self.generator_revision != GENERATOR_REVISION:
             _fields(policy['legibility'], 'probability', 'legibility policy', optional=('glyph_mode',))
             if policy['legibility'].get('glyph_mode') not in (None, 'safe', 'extended', 'off'):
                 raise ValueError('invalid glyph mode')
+        if 'legibility' in policy:
             _range(policy['legibility']['probability'], (0, 1), 'legibility probability')
             if 'enforce_symbol_legibility' in data:
                 raise ValueError('Conflicting legibility policies')
@@ -431,20 +500,10 @@ class SavedGenerationConfig:
             else:
                 if "pitch_distribution" in data or "cell_size_distribution" in board:
                     raise ValueError("Mixed resolution policies")
-                resolution = board["resolution"]
-                _fields(resolution, "native_minimum target_minimum bands caps", "resolution")
-                bands = resolution["bands"]
-                caps = resolution["caps"]
-                if (board["target_pitch"] is not True or policy.get("legibility", {}).get("glyph_mode")
-                        not in ("safe", "extended") or not bands or not caps
-                        or resolution["native_minimum"] != resolution["target_minimum"]["safe"]
-                        or resolution["target_minimum"]["extended"] != bands[0][0]
-                        or resolution["native_minimum"] != bands[0][1]
-                        or any(lo >= hi for lo, hi in bands)
-                        or any(a[1] != b[0] for a, b in zip(bands, bands[1:]))
-                        or any(cap not in [hi for _, hi in bands] for _, cap in caps)
-                        or any(a[0] >= b[0] or a[1] <= b[1] for a, b in zip(caps, caps[1:]))):
-                    raise ValueError("Invalid target pitch policy")
+                if self.generator_revision == GENERATOR_REVISION:
+                    _validate_resolution(board, policy["legibility"])
+                else:
+                    self._validate_snapshot(board, policy)
             if dict(policy['game_ui']['game_zoom_weights']) != {1.: 1}:
                 raise ValueError('game zoom must be fixed at one')
             style = policy['appearance']['style']
@@ -471,6 +530,23 @@ class SavedGenerationConfig:
                     raise ValueError('Invalid saved policy range')
         except (KeyError, TypeError, IndexError) as exc:
             raise ValueError(f'Incomplete saved sampling policy: {exc}') from exc
+
+    @staticmethod
+    def _validate_snapshot(board, policy):
+        resolution = board["resolution"]
+        _fields(resolution, "native_minimum target_minimum bands caps", "resolution")
+        bands = resolution["bands"]
+        caps = resolution["caps"]
+        if (board["target_pitch"] is not True or policy.get("legibility", {}).get("glyph_mode")
+                not in ("safe", "extended") or not bands or not caps
+                or resolution["native_minimum"] != resolution["target_minimum"]["safe"]
+                or resolution["target_minimum"]["extended"] != bands[0][0]
+                or resolution["native_minimum"] != bands[0][1]
+                or any(lo >= hi for lo, hi in bands)
+                or any(a[1] != b[0] for a, b in zip(bands, bands[1:]))
+                or any(cap not in [hi for _, hi in bands] for _, cap in caps)
+                or any(a[0] >= b[0] or a[1] <= b[1] for a, b in zip(caps, caps[1:]))):
+            raise ValueError("Invalid target pitch policy")
 
     def to_dict(self):
         return deepcopy(self._data)
@@ -573,7 +649,9 @@ def _validate_provenance(annotation, states, final_pitch, config):
                        (config is not None and not config.historical)):
         raise ValueError('Invalid historical pitch metadata')
     requested_pitch = pitch_info['requested_pitch']
-    _range(requested_pitch, (8, 64), 'requested_pitch')
+    _range(requested_pitch, (0, math.inf), 'requested_pitch')
+    if requested_pitch <= 0 or (historical and not 8 <= requested_pitch <= 64):
+        raise ValueError('Invalid requested pitch')
     if params['pitch_x'] != params['pitch_y'] or params['zoom'] != 1:
         raise ValueError('Invalid native pitch geometry')
     capture = p['capture_transform']
@@ -625,13 +703,20 @@ def _validate_provenance(annotation, states, final_pitch, config):
         if 'minimum_glyph_height' not in sampled or sampled['minimum_glyph_height'] != glyph_height:
             raise ValueError('glyph legibility disagrees with activation')
         if saved is not None and 'legibility' in saved['sampling']:
-            mode = saved['sampling']['legibility'].get('glyph_mode')
-            if mode is None:
-                mode = 'extended' if correction is not None else 'off'
-            # Validate the saved format without importing the generation package.
-            if glyph_height != {'safe': 8., 'extended': 5., 'off': None}[mode]:
+            legibility_policy = saved['sampling']['legibility']
+            if 'min_glyph_height' in legibility_policy:
+                expected = legibility_policy['min_glyph_height']
+                if legibility_policy['glyph_requires_symbol_activation'] and not enabled:
+                    expected = None
+            else:
+                mode = legibility_policy.get('glyph_mode')
+                if mode is None:
+                    mode = 'extended' if correction is not None else 'off'
+                expected = {'safe': 8., 'extended': 5., 'off': None}[mode]
+            if glyph_height != expected:
                 raise ValueError('glyph legibility disagrees with saved policy')
-    elif saved is not None and saved['sampling'].get('legibility', {}).get('glyph_mode') is not None:
+    elif saved is not None and (config.generator_revision == GENERATOR_REVISION
+                                or saved['sampling'].get('legibility', {}).get('glyph_mode') is not None):
         raise ValueError('missing glyph legibility decision')
     if glyph_height is not None:
         _range(glyph_height, (0., math.inf), 'minimum glyph height')
@@ -731,14 +816,23 @@ def _validate_provenance(annotation, states, final_pitch, config):
                                             for scale in capture['actual_scale']):
             raise ValueError('Effective cell body below saved policy minimum')
     else:
-        mode = data['sampling']['legibility']['glyph_mode']
-        resolution = data['sampling']['board']['resolution']
-        cap = _saved_cap(resolution, game['rows'], game['columns'])
-        if not resolution['target_minimum'][mode] <= requested_pitch <= cap:
+        board_policy = data['sampling']['board']
+        cap = _saved_cap(board_policy, game['rows'], game['columns'])
+        if 'resolution' in board_policy:
+            resolution = board_policy['resolution']
+            minimum = resolution['target_minimum'][data['sampling']['legibility']['glyph_mode']]
+            native = resolution['native_minimum']
+        else:
+            minimum = board_policy['min_target_pitch']
+            native = board_policy['min_native_size']
+            if not any(weight > 0 and minimum <= lo <= requested_pitch <= hi <= cap
+                       for (lo, hi), weight in board_policy['target_pitch_distribution']):
+                raise ValueError('Requested pitch outside enabled bands')
+        if not minimum <= requested_pitch <= cap:
             raise ValueError('Requested pitch outside enabled bands')
-        if not resolution['native_minimum'] <= params['cell_size'] <= cap:
+        if not native <= params['cell_size'] <= cap:
             raise ValueError('Native cell size outside policy')
-        if not legibility['font']['minimum_met']:
+        if glyph_height is not None and not legibility['font']['minimum_met']:
             raise ValueError('Native glyph height below policy')
     for size in (padded, (width, height)):
         _size_budget(size, data['standalone_source_budget'])
@@ -829,6 +923,10 @@ def _matches_policy(p, source, policy, game, before):
     if branch == 'variable':
         _number(ratio, 'aspect_ratio')
         longer, shorter = max(rows, columns), min(rows, columns)
+        if 'resolution_caps' in board_policy and not any(
+                item['weight'] > 0 and item['range'][0] <= longer <= item['range'][1]
+                for item in board_policy['board_dimension_distribution'].values()):
+            raise ValueError('Variable board outside enabled dimension categories')
         if (ratio <= 0 or round(longer / ratio) != shorter
                 or not any(weight > 0 and lo <= ratio <= min(hi, maximum / board_policy['min_board_dimension'])
                            for (lo, hi), weight in board_policy['aspect_ratio_weights'])):
@@ -850,7 +948,7 @@ def _matches_policy(p, source, policy, game, before):
         max_count = max(1, min(area - 1, round(area * hi)))
         if not min_count <= mines <= max_count:
             raise ValueError('mine count outside rounded density range')
-    if 'resolution' not in board_policy:
+    if 'cell_size_distribution' in board_policy:
         distribution = board_policy['cell_size_distribution']
         cell = distribution[board['cell_size_category']]
         if cell['weight'] <= 0 or not cell['range'][0] <= board['cell_size'] <= cell['range'][1]:
@@ -861,15 +959,20 @@ def _matches_policy(p, source, policy, game, before):
         if not min(minimum, board['cell_size']) <= game['appearance']['cell_size'] <= board['cell_size']:
             raise ValueError('fitted cell size is outside shared fitting limits')
     else:
-        resolution = board_policy['resolution']
-        cap = _saved_cap(resolution, rows, columns)
-        if not resolution['native_minimum'] <= board['cell_size'] <= cap:
+        native = (board_policy['resolution']['native_minimum'] if 'resolution' in board_policy
+                  else board_policy['min_native_size'])
+        cap = _saved_cap(board_policy, rows, columns)
+        if 'native_cell_size_distribution' in board_policy and not any(
+                weight > 0 and native <= lo <= board['cell_size'] <= (hi if hi == cap else hi - 1) and hi <= cap
+                for (lo, hi), weight in board_policy['native_cell_size_distribution']):
+            raise ValueError('sampled cell size outside policy')
+        if not native <= board['cell_size'] <= cap:
             raise ValueError('sampled cell size outside policy')
         adjustment = sampled.get('native_size_adjustment', {})
         if not board['cell_size'] <= before['appearance']['cell_size'] <= cap or (
                 adjustment and adjustment['initial'] != board['cell_size']):
             raise ValueError('sampled cell size disagrees with request')
-        if not resolution['native_minimum'] <= game['appearance']['cell_size'] <= before['appearance']['cell_size']:
+        if not native <= game['appearance']['cell_size'] <= before['appearance']['cell_size']:
             raise ValueError('fitted cell size is outside shared fitting limits')
     if p['generation_mode'] != 'random':
         gameplay = policy['gameplay']

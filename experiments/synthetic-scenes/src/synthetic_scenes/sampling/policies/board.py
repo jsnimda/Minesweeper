@@ -7,6 +7,12 @@ from synthetic_scenes.sampling.constants import board as defaults
 from synthetic_scenes.sampling.utils import validate_weights
 from synthetic_scenes.sampling.policies.utils import _number, _range
 
+def eligible_bands(distribution, minimum, cap):
+    """Filter whole bands before weighting, excluding disabled choices."""
+    return {(lo, hi): weight for (lo, hi), weight in distribution.items()
+            if weight > 0 and lo >= minimum and hi <= cap}
+
+
 @dataclass(frozen=True)
 class BoardPolicy:
     board_count_weights: dict = field(default_factory=lambda: dict(defaults.BOARD_COUNT_WEIGHTS))
@@ -19,7 +25,20 @@ class BoardPolicy:
     mine_density_range: tuple = defaults.MINE_DENSITY_RANGE
     use_standard_mine_counts: bool = True
     target_pitch: bool = False
+    min_native_size: int = defaults.MIN_NATIVE_SIZE
+    min_target_pitch: float = defaults.SAFE_MIN_TARGET_PITCH
+    native_cell_size_distribution: dict = field(default_factory=lambda: dict(defaults.NATIVE_CELL_SIZE_DISTRIBUTION))
+    target_pitch_distribution: dict = field(default_factory=lambda: dict(defaults.TARGET_PITCH_DISTRIBUTION))
+    resolution_caps: dict = field(default_factory=lambda: dict(defaults.RESOLUTION_CAPS))
     min_effective_cell_size: float | None = defaults.MIN_EFFECTIVE_CELL_SIZE
+
+    @classmethod
+    def safe(cls, **kwargs):
+        return cls(min_target_pitch=defaults.SAFE_MIN_TARGET_PITCH, **kwargs)
+
+    @classmethod
+    def extended(cls, **kwargs):
+        return cls(min_target_pitch=defaults.EXTENDED_MIN_TARGET_PITCH, **kwargs)
 
     def __post_init__(self):
         if type(self.target_pitch) is not bool:
@@ -73,21 +92,59 @@ class BoardPolicy:
         if any(first[1] >= second[0] for first, second in zip(dimension_ranges, dimension_ranges[1:])):
             raise ValueError("Board dimension ranges must not overlap")
 
+        self._validate_resolution()
+
+    def _validate_resolution(self):
+        if type(self.min_native_size) is not int or self.min_native_size < 1:
+            raise ValueError("Invalid min_native_size")
+        pitch = self.min_target_pitch
+        if type(pitch) not in (int, float) or not 0 < pitch < math.inf:
+            raise ValueError("Invalid min_target_pitch")
+        caps = self.resolution_caps
+        if not isinstance(caps, dict) or caps.keys() != self.board_dimension_distribution.keys():
+            raise ValueError("Resolution caps must match board dimension categories")
+        if any(type(cap) is not int or cap < 1 for cap in caps.values()):
+            raise ValueError("Invalid resolution cap")
+        object.__setattr__(self, "resolution_caps", dict(caps))
+        for name, minimum in (("native_cell_size_distribution", self.min_native_size),
+                              ("target_pitch_distribution", pitch)):
+            weights = getattr(self, name)
+            if not isinstance(weights, dict):
+                raise ValueError(f"Invalid {name}")
+            validate_weights(weights, set(weights), name)
+            if any(not isinstance(band, tuple) or len(band) != 2
+                   or any(type(x) is not int or x < 1 for x in band) or band[0] >= band[1]
+                   for band in weights):
+                raise ValueError(f"Invalid {name} bands")
+            bands = sorted(weights)
+            if any(a[1] > b[0] for a, b in zip(bands, bands[1:])):
+                raise ValueError(f"Overlapping {name} bands")
+            for cap in caps.values():
+                if not eligible_bands(weights, minimum, cap):
+                    raise ValueError(f"No eligible positive-weight {name} band for cap {cap}")
+            object.__setattr__(self, name, dict(weights))
+
     def to_dict(self):
         data = asdict(self)
-        data["resolution"] = defaults.resolution_config()
-        for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights"):
+        for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights",
+                     "native_cell_size_distribution", "target_pitch_distribution"):
             data[name] = [[list(k) if isinstance(k, tuple) else k, v] for k, v in data[name].items()]
         return data
 
     @classmethod
     def from_dict(cls, data):
         data = deepcopy(data)
-        for name in ("board_dimension_distribution", "min_effective_cell_size", "use_standard_mine_counts"):
+        for name in ("board_dimension_distribution", "min_effective_cell_size", "use_standard_mine_counts",
+                     "target_pitch", "min_native_size", "min_target_pitch", "resolution_caps",
+                     "native_cell_size_distribution", "target_pitch_distribution"):
             if name not in data:
                 raise ValueError(f"Incomplete board policy: missing {name}")
-        if data.pop("resolution", None) != defaults.resolution_config() or "target_pitch" not in data:
+        if "resolution" in data:
             raise ValueError("Invalid resolution policy")
-        for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights"):
-            data[name] = {(tuple(k) if isinstance(k, list) else k): v for k, v in data[name]}
+        for name in ("board_count_weights", "max_board_dimension_by_count", "aspect_ratio_weights",
+                     "native_cell_size_distribution", "target_pitch_distribution"):
+            entries = data[name]
+            data[name] = {(tuple(k) if isinstance(k, list) else k): v for k, v in entries}
+            if len(data[name]) != len(entries):
+                raise ValueError(f"Duplicate {name} choice")
         return cls(**data)

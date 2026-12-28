@@ -17,7 +17,6 @@ from synthetic_scenes.png_encoding import export_png
 from synthetic_scenes.provenance import run_provenance
 from synthetic_scenes.sampling.capture import sample_capture
 from synthetic_scenes.sampling.scene import sample_game_content
-from synthetic_scenes.sampling.constants.board import MIN_NATIVE_SIZE
 from synthetic_scenes.sampling.board import resolution_cap
 from synthetic_scenes.sampling.utils import choose
 from synthetic_scenes.source_rejection import SourceRejected
@@ -76,16 +75,16 @@ def _check_target_glyphs(appearance, text):
         raise SourceRejected('Numeric font lacks a target character', reason='missing_glyph')
 
 
-def _fit(appearance, game, component, target_height, factor, budget):
+def _fit(appearance, game, component, target_height, factor, budget, *, board_policy):
     """Aim at a height band using native UI zoom; fit source before allocating pixels."""
     appearance['zoom'] = 1.
     layout = _layout(appearance, game)
     box = layout[component]
     desired_zoom = max(.25, min(4., target_height / ((box[3]-box[1]) * factor)))
-    cap = resolution_cap(*game['board'].shape)
-    for cell in range(appearance['cell_size'], MIN_NATIVE_SIZE - 1, -1):
+    cap = resolution_cap(*game['board'].shape, policy=board_policy)
+    for cell in range(appearance['cell_size'], board_policy.min_native_size - 1, -1):
         appearance['cell_size'] = cell
-        appearance['zoom'] = min(cap / cell, max(desired_zoom, MIN_NATIVE_SIZE / cell))
+        appearance['zoom'] = min(cap / cell, max(desired_zoom, board_policy.min_native_size / cell))
         layout = _layout(appearance, game)
         if (within_image_budget(layout['size'], budget)
                 and within_image_budget(capture_size(layout['size'], factor), budget)):
@@ -178,7 +177,8 @@ def generate_sample(task, *, config, faces=None):
             if config.min_ink_gap and style != 'classic':
                 appearance['numeric_min_ink_gap'] = config.min_ink_gap / min(1., factor)
             try:
-                layout = _fit(appearance, game, component, fitted_height, factor, config.standalone_source_budget)
+                layout = _fit(appearance, game, component, fitted_height, factor, config.standalone_source_budget,
+                              board_policy=policy.board)
                 layout, legibility = _correct_legibility(appearance, game, component, text, layout, factor, config, blur=blur)
             except ValueError as exc:
                 if str(exc).startswith(('No outline for required glyph', 'Invalid outline bounds')):
@@ -189,7 +189,8 @@ def generate_sample(task, *, config, faces=None):
             full_region = config.render_mode == 'full_region'
             minimum = sampled['metadata']['minimum_glyph_height'] if full_region else None
             validate_fitted_size(appearance, appearance['cell_size'], minimum,
-                                 cap=resolution_cap(content['rows'], content['columns']))
+                                 cap=resolution_cap(content['rows'], content['columns'], policy=policy.board),
+                                 board_policy=policy.board)
             if full_region:
                 apply_glyph_legibility(appearance, sampled['metadata'])
             if config.render_mode == 'full_region' and sampled['metadata']['symbol_legibility_enabled']:

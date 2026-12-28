@@ -2,7 +2,7 @@
 import math
 
 from synthetic_scenes.sampling.constants import board as defaults
-from synthetic_scenes.sampling.policies.board import BoardPolicy
+from synthetic_scenes.sampling.policies.board import BoardPolicy, eligible_bands
 from synthetic_scenes.sampling.utils import choose
 
 
@@ -75,40 +75,52 @@ def sample_mine_count(rng, *, rows, columns, branch, policy: BoardPolicy):
     return max(1, min(area - 1, round(area * rng.uniform(*policy.mine_density_range))))
 
 
-def resolution_cap(rows, columns):
+def resolution_cap(rows, columns, *, policy=None):
     if any(type(n) is not int or n < 1 for n in (rows, columns)):
         raise ValueError("Expected positive board dimensions")
+    if policy is None:
+        policy = BoardPolicy()
     longest = max(rows, columns)
-    return next((cap for limit, cap in defaults.RESOLUTION_CAPS if longest <= limit),
-                defaults.RESOLUTION_CAPS[-1][1])
+    ranges = sorted((item["range"], name) for name, item in policy.board_dimension_distribution.items())
+    for (low, high), name in ranges:
+        if low <= longest <= high:
+            return policy.resolution_caps[name]
+    if longest < ranges[0][0][0]:
+        return policy.resolution_caps[ranges[0][1]]
+    if longest > ranges[-1][0][1]:
+        return policy.resolution_caps[ranges[-1][1]]
+    raise ValueError("Board dimension falls between resolution categories")
 
 
-def resolution_bands(minimum, cap):
-    return [(lo, hi) for lo, hi in defaults.RESOLUTION_BANDS if lo >= minimum and hi <= cap]
-
-
-def sample_native_size(rng, cap, *, lower=None, upper=None):
+def sample_native_size(rng, cap, *, policy, lower=None, upper=None):
     """Filter integer bands before drawing, including any zoom feasibility limits."""
-    lower = defaults.MIN_NATIVE_SIZE if lower is None else lower
+    lower = policy.min_native_size if lower is None else lower
     upper = cap if upper is None else upper
-    eligible = []
-    for lo, hi in resolution_bands(defaults.MIN_NATIVE_SIZE, cap):
+    eligible = {}
+    bands = eligible_bands(policy.native_cell_size_distribution, policy.min_native_size, cap)
+    for (lo, hi), weight in bands.items():
         first = max(lo, lower)
         last = min(hi if hi == cap else hi - 1, upper)
         if first <= last:
-            eligible.append((first, last))
-    return rng.randint(*rng.choice(eligible))
+            eligible[first, last] = weight
+    if not eligible:
+        from synthetic_scenes.source_rejection import SourceRejected
+        raise SourceRejected("No eligible native cell size within zoom limits", reason="native_legibility")
+    return rng.randint(*choose(rng, eligible))
 
 
 def sample_cell_size(rng, *, policy: BoardPolicy, rows, columns):
-    return {"cell_size": sample_native_size(rng, resolution_cap(rows, columns))}
+    cap = resolution_cap(rows, columns, policy=policy)
+    return {"cell_size": sample_native_size(rng, cap, policy=policy)}
 
 
 def sample_target_pitch(rng, *, policy, rows, columns):
     if not policy.board.target_pitch:
         return None
-    minimum = defaults.MIN_TARGET_PITCH[policy.legibility.glyph_mode]
-    return rng.uniform(*rng.choice(resolution_bands(minimum, resolution_cap(rows, columns))))
+    board = policy.board
+    cap = resolution_cap(rows, columns, policy=board)
+    bands = eligible_bands(board.target_pitch_distribution, board.min_target_pitch, cap)
+    return rng.uniform(*choose(rng, bands))
 
 
 def sample_board(rng, *, board_count, policy: BoardPolicy, min_dimension=None, max_dimension=None):

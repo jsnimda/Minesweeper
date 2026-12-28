@@ -169,8 +169,8 @@ def test_real_gapped_render_uses_full_lattice(monkeypatch, style, target):
 
 
 @pytest.mark.parametrize('status', ['new', 'won', 'lost'])
-@pytest.mark.parametrize('glyph_mode,probability', [('extended', 1.), ('safe', 0.), ('safe', 1.)])
-def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, glyph_mode, probability):
+@pytest.mark.parametrize('height,probability', [(5., 1.), (8., 0.), (8., 1.), (9., 0.), (None, 0.), (None, 1.)])
+def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, height, probability):
     from cell_recognition.dataset.generator import _manifest
     from cell_recognition.dataset.schema import build_annotation, validate_annotation
     config = GenerationConfig(normal_probability=1, random_probability=0)
@@ -183,7 +183,7 @@ def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, gl
                          board_style_weights={'classic': 1}, appearance_mode_weights={'default': 1}))
     config = replace(config, normal_gameplay=gameplay,
                      sampling=replace(policy, board=board, appearance=appearance,
-                                      legibility=LegibilityPolicy(probability, glyph_mode)))
+                                      legibility=LegibilityPolicy(probability, height, False)))
     monkeypatch.setattr(pitch_capture, 'sample_target_pitch', lambda *args, **kwargs: 13.6)
     image, annotations, provenance = source.generate_source(split='train', index=0, attempt=0, config=config)
     manifest = _manifest(tmp_path / 'normal', config)
@@ -201,7 +201,7 @@ def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, gl
 def test_probability_uses_actual_capture_scale(monkeypatch, probability):
     _fake_pipeline(monkeypatch)
     config = _unrestricted_config()
-    config = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy(probability, "extended")))
+    config = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy.extended(probability=probability)))
     _, _, provenance = source.generate_source(split='val', index=5, attempt=2, config=config)
     assert provenance['sampling']['games'][0]['symbol_legibility_enabled'] is bool(probability)
     appearance = provenance['fitted_scene']['windows'][0]['content']['appearance']

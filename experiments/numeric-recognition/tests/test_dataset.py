@@ -440,5 +440,28 @@ def test_numeric_fit_limits_native_body_after_zoom(monkeypatch, target, expected
     appearance = {"cell_size": 16, "zoom": 1.}
     game = {"board": np.zeros((70, 10))}
     monkeypatch.setattr(generator, "_layout", lambda *args: {"size": (100, 100), "timer": (0, 0, 20, 10)})
-    generator._fit(appearance, game, "timer", target, 1., {"max_dimension": 200, "max_pixels": 40000})
+    from synthetic_scenes.sampling.policies.board import BoardPolicy
+    generator._fit(appearance, game, "timer", target, 1., {"max_dimension": 200, "max_pixels": 40000},
+                   board_policy=BoardPolicy())
     assert effective_cell_size(appearance["cell_size"], appearance["zoom"]) == expected
+
+def test_legacy_numeric_configuration_reader():
+    from numeric_recognition.dataset.generation_config import GenerationConfig
+    from numeric_recognition.dataset.validation import _read_configuration
+
+    data = GenerationConfig().to_dict()
+    sampling = data["sampling"]
+    board = sampling["board"]
+    for key in ("min_native_size", "min_target_pitch", "native_cell_size_distribution", "target_pitch_distribution", "resolution_caps"):
+        del board[key]
+    board["resolution"] = {
+        "native_minimum": 10, "target_minimum": {"safe": 10, "extended": 8},
+        "bands": [[8, 10], [10, 12], [12, 16], [16, 24], [24, 32], [32, 48], [48, 64]],
+        "caps": [[19, 48], [39, 32], [69, 24], [100, 16]],
+    }
+    sampling["legibility"] = {"probability": .5}
+    restored = _read_configuration(data).sampling
+    assert restored.board.resolution_caps["small"] == 48
+    assert restored.legibility.minimum_glyph_height(False) is None
+    assert restored.legibility.minimum_glyph_height(True) == 5.
+    assert "resolution" in board

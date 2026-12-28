@@ -67,6 +67,7 @@ def test_lost_game_and_density_override():
 def test_variable_dimensions_exclude_one_cell_boards():
     policy = BoardPolicy(
         min_board_dimension=1,
+        resolution_caps={"tiny": 64},
         board_dimension_distribution={"tiny": {"weight": 1, "range": (1, 2)}},
         board_size_weights={"variable": 1},
         aspect_ratio_weights={(1.0, 2.0): 1},
@@ -195,6 +196,7 @@ def test_default_dimension_distribution_and_density():
 def test_custom_dimension_ranges_and_limits(bounds):
     policy = BoardPolicy(
         board_size_weights={"variable": 1},
+        resolution_caps={"chosen": 24},
         board_dimension_distribution={"chosen": {"weight": 1, "range": bounds}},
         aspect_ratio_weights={(1.0, 1.0): 1},
         max_board_dimension_by_count={1: 120, 2: 60, 3: 40, 4: 30},
@@ -240,6 +242,7 @@ def test_truncated_category_weights_and_aspect_feasibility(monkeypatch):
 def test_restricted_dimension_support_and_no_outcome():
     policy = BoardPolicy(
         board_size_weights={"variable": 1, "beginner": 1},
+        resolution_caps={"short": 64, "disabled": 48},
         board_dimension_distribution={
             "short": {
                 "weight": 1,
@@ -256,6 +259,7 @@ def test_restricted_dimension_support_and_no_outcome():
     assert (result["branch"], result["rows"], result["columns"]) == ("beginner", 9, 9)
     variable = BoardPolicy(
         board_size_weights={"variable": 1},
+        resolution_caps={"short": 64, "disabled": 48},
         board_dimension_distribution={
             "short": {
                 "weight": 1,
@@ -291,7 +295,7 @@ def test_invalid_dimension_distribution(distribution):
 
 def test_dimension_policy_copy_json_and_incomplete_snapshot():
     distribution = {"custom": {"weight": 1, "range": [3, 12]}}
-    board = BoardPolicy(board_dimension_distribution=distribution)
+    board = BoardPolicy(board_dimension_distribution=distribution, resolution_caps={"custom": 64})
     distribution["custom"]["range"][0] = 7
     assert board.board_dimension_distribution["custom"]["range"] == (3, 12)
     assert BoardPolicy.from_dict(json.loads(json.dumps(board.to_dict()))) == board

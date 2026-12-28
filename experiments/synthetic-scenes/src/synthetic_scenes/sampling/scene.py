@@ -52,7 +52,7 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
         },
     }
 
-    ensure_native_size(content, result["metadata"], rng=rng, display_scale=display_scale)
+    ensure_native_size(content, result["metadata"], rng=rng, board_policy=policy.board, display_scale=display_scale)
     return result
 
 

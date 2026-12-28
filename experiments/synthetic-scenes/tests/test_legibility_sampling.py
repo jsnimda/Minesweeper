@@ -88,12 +88,12 @@ def test_capture_assignment_uses_sampled_activation_only():
     assert metadata == before
 
 
-@pytest.mark.parametrize("mode,height", [("safe", 8.), ("extended", 5.), ("off", None)])
+@pytest.mark.parametrize("height", [8., 5., None, 9.])
 @pytest.mark.parametrize("probability", [0., 1.])
-def test_independent_glyph_policy(mode, height, probability):
+def test_independent_glyph_policy(height, probability):
     from synthetic_scenes.sampling.legibility import sample_legibility
 
-    policy = SamplingPolicy(legibility={"probability": probability, "glyph_mode": mode})
+    policy = SamplingPolicy(legibility={"probability": probability, "min_glyph_height": height, "glyph_requires_symbol_activation": False})
     assert SamplingPolicy.from_dict(policy.to_dict()) == policy
     sampled = sample_legibility(policy.legibility, 1)
     appearance = {}
@@ -103,6 +103,17 @@ def test_independent_glyph_policy(mode, height, probability):
     assert ("legibility_capture_scale" in appearance) == bool(probability)
 
 
-def test_invalid_glyph_mode():
-    with pytest.raises(ValueError, match="glyph_mode"):
-        LegibilityPolicy(glyph_mode="unknown")
+@pytest.mark.parametrize("height", [0, -1, True, float("nan"), float("inf"), "8"])
+def test_invalid_glyph_height(height):
+    with pytest.raises(ValueError, match="min_glyph_height"):
+        LegibilityPolicy(min_glyph_height=height)
+
+
+def test_preset_glyph_thresholds_and_default_activation():
+    from synthetic_scenes.sampling.legibility import sample_legibility
+
+    assert LegibilityPolicy.safe().min_glyph_height == 8.
+    assert LegibilityPolicy.extended().min_glyph_height == 5.
+    for seed in range(100):
+        result = sample_legibility(LegibilityPolicy(), seed)
+        assert result["minimum_glyph_height"] == (5. if result["symbol_legibility_enabled"] else None)

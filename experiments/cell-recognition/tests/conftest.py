@@ -19,7 +19,7 @@ from cell_recognition.labels import encode_cell_targets
 
 
 def disabled_legibility_policy():
-    return replace(default_sampling_policy(), legibility=LegibilityPolicy(0., "extended"))
+    return replace(default_sampling_policy(), legibility=LegibilityPolicy.extended(probability=0.))
 
 
 @pytest.fixture

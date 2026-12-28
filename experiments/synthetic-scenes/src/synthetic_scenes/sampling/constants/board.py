@@ -72,12 +72,32 @@ MINE_DENSITY_RANGE = (0.05, 0.25)
 MIN_EFFECTIVE_CELL_SIZE = 8.0
 
 MIN_NATIVE_SIZE = 10
-MIN_TARGET_PITCH = {"safe": 10, "extended": 8}
-RESOLUTION_BANDS = ((8, 10), (10, 12), (12, 16), (16, 24), (24, 32), (32, 48), (48, 64))
-RESOLUTION_CAPS = ((19, 64), (39, 48), (69, 32), (100, 24))
+SAFE_MIN_TARGET_PITCH = 10
+EXTENDED_MIN_TARGET_PITCH = 8
+NATIVE_CELL_SIZE_DISTRIBUTION = {
+    (10, 12): 10,
+    (12, 16): 10,
+    (16, 24): 10,
+    (24, 32): 10,
+    (32, 48): 10,
+    (48, 64): 10,
+}
 
+TARGET_PITCH_DISTRIBUTION = {
+    (8, 10): 10,
+    (10, 12): 10,
+    (12, 16): 10,
+    (16, 24): 10,
+    (24, 32): 10,
+    (32, 48): 10,
+    (48, 64): 10,
+}
 
-def resolution_config():
-    return {"native_minimum": MIN_NATIVE_SIZE, "target_minimum": dict(MIN_TARGET_PITCH),
-            "bands": [list(band) for band in RESOLUTION_BANDS],
-            "caps": [list(cap) for cap in RESOLUTION_CAPS]}
+# Maximum native cell size and target pitch (px)
+# by longest board dimension category.
+RESOLUTION_CAPS = {
+    "small": 64,
+    "normal": 48,
+    "large": 32,
+    "extra_large": 24,
+}

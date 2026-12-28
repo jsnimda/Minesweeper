@@ -1,7 +1,7 @@
 """Composition and serialization of the sampling domain policies."""
 from collections.abc import Mapping
 from copy import deepcopy
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, fields
 
 from synthetic_scenes.sampling.policies.appearance.policy import AppearancePolicy
 from synthetic_scenes.sampling.policies.board import BoardPolicy
@@ -37,8 +37,6 @@ class SamplingPolicy:
             object.__setattr__(self, name, value)
 
         if self.board.target_pitch:
-            if self.legibility.glyph_mode not in ("safe", "extended"):
-                raise ValueError("Target pitch requires safe or extended glyph mode")
             if self.capture.resize_probability != 0:
                 raise ValueError("Target pitch requires disabled ordinary resizing")
 
@@ -46,14 +44,16 @@ class SamplingPolicy:
         return {"appearance": asdict(self.appearance), "board": self.board.to_dict(),
                 "gameplay": self.gameplay.to_dict(), "game_ui": self.game_ui.to_dict(),
                 "desktop": self.desktop.to_dict(), "capture": self.capture.to_dict(),
-                "legibility": {k: v for k, v in asdict(self.legibility).items() if v is not None}}
+                "legibility": asdict(self.legibility)}
 
     @classmethod
     def from_dict(cls, data):
+        if set(data.get("legibility", {})) != {item.name for item in fields(LegibilityPolicy)}:
+            raise ValueError("Invalid legibility policy")
         return cls(appearance=AppearancePolicy(**deepcopy(data["appearance"])),
                    board=BoardPolicy.from_dict(data["board"]),
                    gameplay=GameplayPolicy.from_dict(data["gameplay"]),
                    game_ui=GameUIPolicy.from_dict(data["game_ui"]),
                    desktop=DesktopPolicy.from_dict(data["desktop"]),
                    capture=CapturePolicy.from_dict(data["capture"]),
-                   legibility=LegibilityPolicy(**data.get("legibility", {})))
+                   legibility=LegibilityPolicy(**data["legibility"]))

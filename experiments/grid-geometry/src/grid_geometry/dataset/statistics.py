@@ -37,7 +37,10 @@ def configured_distributions(metadata):
             "board_dimension_distribution": deepcopy(positive["board"]["board_dimension_distribution"]),
             "aspect_ratio_weights": deepcopy(positive["board"]["aspect_ratio_weights"]),
             "portrait_probability": positive["board"]["portrait_probability"],
-            "resolution": deepcopy(positive["board"]["resolution"]),
+            **{key: deepcopy(positive["board"][key]) for key in
+               ("resolution", "min_native_size", "min_target_pitch", "resolution_caps",
+                "native_cell_size_distribution", "target_pitch_distribution")
+               if key in positive["board"]},
         },
         "interpolation_weights": {
             key: deepcopy(item["capture"][field])
