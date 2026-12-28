@@ -34,5 +34,6 @@ def test_spawned_workers_receive_policy_and_split_fonts(style):
     for split, game in sequential:
         appearance = game['content']['appearance']
         assert appearance['style'] == style
-        assert appearance['font_family'] in pool_families('validation' if split == 'val' else 'test', 'sans_serif')
+        pool = 'validation' if split == 'val' else 'test'
+        assert appearance['font_family'] in pool_families('shared', 'sans_serif') + pool_families(pool, 'sans_serif')
         assert appearance['bold'] in faces[appearance['font_family']]

@@ -84,8 +84,9 @@ def test_parent_font_preparation_respects_split_eligibility(monkeypatch, tmp_pat
     appearance = AppearancePolicy(style=StylePolicy(appearance_mode_weights={'mixed': 1}),
                                   font=FontPolicy(font_category_weights={'sans_serif': 1}))
     prepared = generator.prepare_fonts(DetectionSamplingConfig(policy=SamplingPolicy(appearance=appearance)), ['val'])
-    assert set(prepared['supported_bold']) == set(pool_families('validation', 'sans_serif'))
-    assert prepared['split_pools']['val'] == ('validation',)
+    assert set(prepared['supported_bold']) == {name for pool in ('shared', 'validation')
+                                               for name in pool_families(pool, 'sans_serif')}
+    assert prepared['split_pools']['val'] == ('shared', 'validation')
 
 
 def test_prepared_sampling_preserves_seeded_scene_and_window_indices(monkeypatch, font_faces, prepared_fonts):

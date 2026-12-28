@@ -7,12 +7,6 @@ import pytest
 from grid_geometry.dataset.tiled_evaluation_plan import CATEGORIES, PlanConfig, plan as shared_plan
 
 
-@pytest.fixture(autouse=True)
-def available_local_faces(monkeypatch):
-    from synthetic_scenes.sampling.appearance import font
-    monkeypatch.setattr(font, 'local_typeface_for', lambda family, bold: object())
-
-
 def plan(config):
     return shared_plan(config)
 

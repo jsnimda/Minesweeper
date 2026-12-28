@@ -123,19 +123,32 @@ def test_local_resolution_uses_split_pool_and_is_deterministic(monkeypatch, spli
     assert all(item["font_family"] in faces_for(pool) for item in first)
 
 
-@pytest.mark.parametrize("factory", [FontPolicy, FontPolicy.extended])
-def test_production_draws_match_pre_expansion_baseline(factory):
-    import hashlib
+@pytest.mark.parametrize("factory", [FontPolicy.safe, FontPolicy.extended])
+@pytest.mark.parametrize("split,pool", [("train", "training"), ("val", "validation"), ("test", "test")])
+def test_policy_split_membership(factory, split, pool):
+    import json
+    from dataclasses import asdict
 
-    faces = {name: (False, True) for groups in FONT_FAMILIES.values()
-             for families in groups.values() for name in families}
-    rng = Random(42)
+    from synthetic_scenes.sampling.constants.appearance.font import FONT_POOLS
+
     policy = factory()
-    draws = [sample_font(rng, mode="mixed", split=split, faces=faces, policy=policy)
-             for split in ("train", "val", "test") for _ in range(1000)]
-    assert hashlib.sha256(repr(draws).encode()).hexdigest() == (
-        "33d33914ecf764fb2710aeff118f0b24e3bbe32f2928c59704e8e339a7260ec8"
-    )
+    assert FontPolicy(**json.loads(json.dumps(asdict(policy)))) == policy
+    assert FONT_POOL_ELIGIBILITY[pool] == ("shared", pool)
+    eligible = set(FONT_POOLS["shared"]) | set(FONT_POOLS[pool])
+    for category, weight in policy.font_category_weights.items():
+        if not weight:
+            continue
+        names = {name for group in FONT_FAMILIES[category].values() for name in group} & eligible
+        assert names
+        assert set(faces_for(pool, category)) == names
+    faces = {name: (False, True) for names in FONT_POOLS.values() for name in names}
+    rng = Random(42)
+    observed = set()
+    for _ in range(5000):
+        draw = sample_font(rng, mode="mixed", split=split, faces=faces, policy=policy)
+        observed.add((draw["font_family"], draw["bold"]))
+    assert observed == {(name, bold) for category, weight in policy.font_category_weights.items()
+                        if weight for name in faces_for(pool, category) for bold in (False, True)}
 
 
 def test_named_font_configurations():

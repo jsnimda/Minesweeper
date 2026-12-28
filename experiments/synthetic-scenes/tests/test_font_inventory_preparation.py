@@ -16,13 +16,27 @@ def test_inventory_counts_uniqueness_and_split_categories():
     assert inventory['handwriting']['marker']['Permanent Marker'] == 'apache/permanentmarker'
     assert inventory['monospace']['conventional']['Ubuntu Mono'] == 'ufl/ubuntumono'
     assert {pool: len(names) for pool, names in FONT_POOLS.items()} == {
-        'shared': 12, 'training': 18, 'validation': 7, 'test': 7,
+        'shared': 18, 'training': 55, 'validation': 14, 'test': 14,
     }
     production = [name for pool in FONT_POOLS.values() for name in pool]
-    assert len(set(production)) == 44
-    assert len(set(names) - set(production)) == 57
-    assert pool_families('validation', 'sans_serif') == ('Quicksand', 'Rubik')
-    assert pool_families('test', 'pixel') == ('Jersey 10',)
+    assert sorted(production) == sorted(names)
+    expected = {
+        'sans_serif': (7, 20, 4, 4),
+        'serif': (3, 9, 2, 2),
+        'monospace': (2, 8, 2, 2),
+        'pixel': (2, 8, 2, 2),
+        'display': (2, 6, 2, 2),
+        'handwriting': (2, 4, 2, 2),
+    }
+    for category, counts in expected.items():
+        assert tuple(len(pool_families(pool, category)) for pool in FONT_POOLS) == counts
+        assert {name for pool in FONT_POOLS for name in pool_families(pool, category)} == {
+            name for group in inventory[category].values() for name in group
+        }
+
+    from synthetic_scenes.minesweeper.defaults import FONT_DEFAULTS
+    assert len(FONT_DEFAULTS) == 6
+    assert {value['font_family'] for value in FONT_DEFAULTS.values()} <= set(FONT_POOLS['shared'])
 
 
 def test_inventory_fingerprint_ignores_order_and_assignment():
