@@ -53,6 +53,8 @@ def test_shared_sampler_decision_and_capture_assignment(probability):
         assert sampled['symbol_legibility_enabled'] is enabled
         if enabled:
             assert game['appearance'].pop('minimum_glyph_height') == 5.
+            for key in ("min_flag_size", "min_mine_size"):
+                assert game['appearance'].pop(key) == sampled[key]
             assert game['appearance'].pop('legibility_capture_scale') == [.75, .8]
         else:
             assert 'legibility_capture_scale' not in game['appearance']
@@ -117,3 +119,26 @@ def test_preset_glyph_thresholds_and_default_activation():
     for seed in range(100):
         result = sample_legibility(LegibilityPolicy(), seed)
         assert result["minimum_glyph_height"] == (5. if result["symbol_legibility_enabled"] else None)
+
+
+def test_symbol_presets_and_custom_roundtrip():
+    import json
+
+    safe = LegibilityPolicy.safe()
+    assert (safe.min_flag_size, safe.min_mine_size) == ((5, 7), (7, 7))
+    for policy in (LegibilityPolicy(), LegibilityPolicy.extended()):
+        assert (policy.min_flag_size, policy.min_mine_size) == ((3, 5), (5, 5))
+    custom = SamplingPolicy(legibility=LegibilityPolicy.safe(min_flag_size=(6, 8), min_mine_size=(8, 9)))
+    assert SamplingPolicy.from_dict(json.loads(json.dumps(custom.to_dict()))) == custom
+    legacy = custom.to_dict()
+    del legacy["legibility"]["min_flag_size"]
+    with pytest.raises(ValueError):
+        SamplingPolicy.from_dict(legacy)
+    del legacy["legibility"]["min_mine_size"]
+    assert SamplingPolicy.from_dict(legacy).legibility.min_flag_size == (3, 5)
+
+
+@pytest.mark.parametrize("size", [(0, 5), (3, -1), (True, 5), (3.5, 5), [5], None])
+def test_invalid_symbol_size(size):
+    with pytest.raises(ValueError):
+        LegibilityPolicy(min_mine_size=size)

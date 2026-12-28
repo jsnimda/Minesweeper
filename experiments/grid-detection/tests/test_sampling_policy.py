@@ -59,8 +59,8 @@ def test_desktop_precheck_receives_unchanged_requested_games(monkeypatch, font_f
     fitted = deepcopy(scene)
     for window in fitted['windows']:
         if window['type'] == 'minesweeper':
-            window['content']['appearance'].pop('legibility_capture_scale', None)
-            window['content']['appearance'].pop('minimum_glyph_height', None)
+            for key in ('legibility_capture_scale', 'minimum_glyph_height', 'min_flag_size', 'min_mine_size'):
+                window['content']['appearance'].pop(key, None)
     assert calls[0][0] == [(i, w['content']) for i, w in enumerate(fitted['windows']) if w['type'] == 'minesweeper']
     assert calls[0][-1] == scene['screen']['scale']
 

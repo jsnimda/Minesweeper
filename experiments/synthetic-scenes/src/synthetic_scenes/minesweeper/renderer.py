@@ -165,6 +165,8 @@ def render_board(
     zoom=defaults.ZOOM,
     minimum_glyph_height=None,
     legibility_capture_scale=None,
+    min_flag_size=None,
+    min_mine_size=None,
     font_family=None,
     font_scale=None,
     bold=None,
@@ -408,7 +410,8 @@ def render_board(
             options = resolved_symbols[kind]
             if options["design"] == "asterisk":
                 continue
-            record = fit_symbol(kind, options, size=size, pitch=pitch,
+            minimum = min_flag_size if kind == "flag" else min_mine_size
+            record = fit_symbol(kind, options, size=size, pitch=pitch, minimum=minimum,
                                 capture_scale=capture_scale, elevation=elevation)
             options['scale'] *= record['multiplier']
             legibility[kind] = record

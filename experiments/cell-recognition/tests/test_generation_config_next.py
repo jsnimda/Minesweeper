@@ -118,7 +118,10 @@ def test_shared_legibility_policy_default_and_roundtrip():
     assert config.sampling.legibility.probability == 1.
     assert preset('smoke').sampling.legibility.probability == 1.
     off = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy.extended(probability=0.)))
-    assert off.to_dict()['sampling']['legibility'] == {'probability': 0., 'min_glyph_height': 5., 'glyph_requires_symbol_activation': False}
+    assert off.to_dict()['sampling']['legibility'] == {
+        'probability': 0., 'min_flag_size': (3, 5), 'min_mine_size': (5, 5),
+        'min_glyph_height': 5., 'glyph_requires_symbol_activation': False
+    }
     assert 'enforce_symbol_legibility' not in off.to_dict()
     assert GenerationConfig.from_dict(off.to_dict()).to_dict() == off.to_dict()
     assert config_fingerprint(config) != config_fingerprint(off)

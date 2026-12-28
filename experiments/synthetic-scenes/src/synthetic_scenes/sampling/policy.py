@@ -48,7 +48,9 @@ class SamplingPolicy:
 
     @classmethod
     def from_dict(cls, data):
-        if set(data.get("legibility", {})) != {item.name for item in fields(LegibilityPolicy)}:
+        keys = set(data.get("legibility", {}))
+        expected = {item.name for item in fields(LegibilityPolicy)}
+        if keys != expected and keys != expected - {"min_flag_size", "min_mine_size"}:
             raise ValueError("Invalid legibility policy")
         return cls(appearance=AppearancePolicy(**deepcopy(data["appearance"])),
                    board=BoardPolicy.from_dict(data["board"]),

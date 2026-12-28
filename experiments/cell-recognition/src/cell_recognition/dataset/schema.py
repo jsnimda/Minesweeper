@@ -395,7 +395,15 @@ def _native_cell_minimum(board):
 
 
 def _validate_resolution(board, legibility):
-    _fields(legibility, "probability min_glyph_height glyph_requires_symbol_activation", "legibility policy")
+    _fields(legibility, "probability min_glyph_height glyph_requires_symbol_activation", "legibility policy",
+            optional=("min_flag_size", "min_mine_size"))
+    if "min_flag_size" in legibility or "min_mine_size" in legibility:
+        for key in ("min_flag_size", "min_mine_size"):
+            size = legibility.get(key)
+            if not isinstance(size, (list, tuple)) or len(size) != 2:
+                raise ValueError("Invalid symbol minimum")
+            for value in size:
+                _integer(value, key, 1)
     height = legibility["min_glyph_height"]
     if height is not None:
         _number(height, "min_glyph_height")
@@ -797,10 +805,23 @@ def _validate_provenance(annotation, states, final_pitch, config):
                 or any(not _close(a, b) for a, b in zip(correction, capture['actual_scale'], strict=True))):
             raise ValueError('legibility scale disagrees with capture')
         comparable['windows'][0]['content']['appearance']['legibility_capture_scale'] = correction
+    policy = saved['sampling'].get('legibility', {}) if saved is not None else sampled
+    minima = {}
+    # Older annotations predate the per-board size fields.
+    if not any(key in sampled or key in fitted_appearance for key in ("min_flag_size", "min_mine_size")):
+        policy = {}
+    for kind in ('flag', 'mine'):
+        key = f'min_{kind}_size'
+        expected = policy.get(key)
+        if sampled.get(key) != expected or fitted_appearance.get(key) != (expected if correction is not None else None):
+            raise ValueError('symbol minimum disagrees with policy or activation')
+        if expected is not None and correction is not None:
+            comparable['windows'][0]['content']['appearance'][key] = expected
+            minima[kind] = tuple(expected)
     if correction is not None or glyph_height is not None:
         diagnostic_scale = capture['actual_scale'] if correction is not None else (1., 1.)
         _validate_symbol_legibility(legibility, diagnostic_scale, params, glyph_height,
-                                    correction is not None, 'minimum_glyph_height' in sampled)
+                                    correction is not None, 'minimum_glyph_height' in sampled, minima)
     elif legibility is not None:
         raise ValueError('unrequested symbol legibility')
     if comparable != fitted or game['appearance']['cell_size'] > before['appearance']['cell_size']:
@@ -940,7 +961,7 @@ def _validate_provenance(annotation, states, final_pitch, config):
     _matches_policy(p, source, policy, game, before)
 
 
-def _validate_symbol_legibility(record, capture_scale, params, height, symbols, native_policy):
+def _validate_symbol_legibility(record, capture_scale, params, height, symbols, native_policy, minima=None):
     # Historical records used a joint native/capture width and height target.
     targets = {}
     if height is not None:
@@ -948,11 +969,11 @@ def _validate_symbol_legibility(record, capture_scale, params, height, symbols, 
     elif symbols and not native_policy:
         targets['font'] = (3., 5.)
     if symbols:
-        targets['flag'] = (3., 5.)
+        targets['flag'] = (minima or {}).get('flag', (3., 5.))
         # Mirror the renderer's applicability rule for standalone dataset readers.
         # Asterisk mines use the board font. Implicit designs are graphical.
         if params.get('mine_design') != 'asterisk':
-            targets['mine'] = (5., 5.)
+            targets['mine'] = (minima or {}).get('mine', (5., 5.))
     _fields(record, ' '.join(targets), 'symbol_legibility')
     for kind, target in targets.items():
         item = record[kind]
@@ -982,7 +1003,8 @@ def _validate_symbol_legibility(record, capture_scale, params, height, symbols, 
         else:
             if tuple(item['minimum_dimensions']) != target:
                 raise ValueError('incorrect symbol minimum')
-            met = all(min(a, b) + 1e-7 >= minimum for a, b, minimum in zip(native, final, target, strict=True))
+            measured = native if minima else [min(a, b) for a, b in zip(native, final, strict=True)]
+            met = all(a + 1e-7 >= minimum for a, minimum in zip(measured, target, strict=True))
         if type(item['minimum_met']) is not bool or item['minimum_met'] != met:
             raise ValueError('incorrect symbol minimum status')
         if type(item['within_safe_extent']) is not bool or (item['multiplier'] > 1 and not item['within_safe_extent']):

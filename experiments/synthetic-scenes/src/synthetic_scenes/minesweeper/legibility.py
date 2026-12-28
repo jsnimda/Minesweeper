@@ -6,9 +6,7 @@ appearance remains unchanged; only an additional uniform enlargement is used.
 import math
 from functools import cache
 
-from ..sampling.constants.legibility import MAX_EXTENT
-MIN_FLAG = (3.0, 5.0)
-MIN_MINE = (5.0, 5.0)
+from ..sampling.constants.legibility import EXTENDED_MIN_FLAG_SIZE, EXTENDED_MIN_MINE_SIZE, MAX_EXTENT
 
 
 def validate_capture_scale(scale):
@@ -22,12 +20,12 @@ def _record(multiplier, sampled_scale, native, final, target, safe):
     return {'multiplier': multiplier, 'sampled_scale': sampled_scale,
             'effective_scale': sampled_scale * multiplier, 'native_dimensions': list(native),
             'final_dimensions': list(final), 'minimum_dimensions': list(target),
-            'minimum_met': all(min(a, b) + 1e-7 >= t for a, b, t in zip(native, final, target)),
+            'minimum_met': all(a + 1e-7 >= t for a, t in zip(native, target)),
             'within_safe_extent': safe}
 
 
-def _required(native, final, target):
-    return max(1., *(t / min(a, b) for a, b, t in zip(native, final, target) if min(a, b) > 0))
+def _required(native, target):
+    return max(1., *(t / a for a, t in zip(native, target) if a > 0))
 
 
 def _safe_multiplier(size, half_extents, offset):
@@ -120,7 +118,7 @@ def _symbol_bounds(kind, design, base=None):
     }[design]
 
 
-def fit_symbol(kind, options, *, size, pitch, capture_scale, elevation):
+def fit_symbol(kind, options, *, size, pitch, capture_scale, elevation, minimum=None):
     """Uniformly enlarge a symbol, retaining rotation, stretch and displacement.
 
     Estimate dimensions in the symbol's intrinsic axes. Use the smaller capture
@@ -137,7 +135,7 @@ def fit_symbol(kind, options, *, size, pitch, capture_scale, elevation):
     offset = (options['dx'] * pitch, options['dy'] * pitch)
     native = ((x1-x0)*size*abs(sx)*elevation, (y1-y0)*size*abs(sy)*elevation)
     final = tuple(v * min(capture_scale) for v in native)
-    target = MIN_FLAG if kind == 'flag' else MIN_MINE
-    multiplier = min(_required(native, final, target), _safe_multiplier(size, half, offset))
+    target = minimum if minimum is not None else (EXTENDED_MIN_FLAG_SIZE if kind == 'flag' else EXTENDED_MIN_MINE_SIZE)
+    multiplier = min(_required(native, target), _safe_multiplier(size, half, offset))
     return _record(multiplier, options['scale'], tuple(v*multiplier for v in native), tuple(v*multiplier for v in final),
                    target, _safe(size, tuple(v*multiplier for v in half), offset))

@@ -116,6 +116,8 @@ class GameAppearance(SceneModel):
         return validate_zoom(value)
 
     minimum_glyph_height: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] | None = None
+    min_flag_size: tuple[Annotated[StrictInt, Field(gt=0)], Annotated[StrictInt, Field(gt=0)]] | None = None
+    min_mine_size: tuple[Annotated[StrictInt, Field(gt=0)], Annotated[StrictInt, Field(gt=0)]] | None = None
     legibility_capture_scale: tuple[Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)],
                                    Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)]] | None = None
     font_family: StrictStr | None = None

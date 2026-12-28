@@ -11,7 +11,7 @@ from synthetic_scenes.generation import (export_directory, sample_attempt_seed, 
                                          write_json, write_jsonl_record)
 from synthetic_scenes.image_geometry import capture_size, within_image_budget
 from synthetic_scenes.minesweeper.board import generate_game
-from synthetic_scenes.sampling.legibility import apply_glyph_legibility, validate_fitted_size
+from synthetic_scenes.sampling.legibility import apply_board_legibility, validate_fitted_size
 from synthetic_scenes.minesweeper.numeric_legibility import MAX_NUMERIC_SCALE, measure_layout
 from synthetic_scenes.minesweeper.geometry import (cell_gap, displayed_elapsed, effective_cell_size,
                                                   measure_grid, numeric_render_window, region_layout)
@@ -194,7 +194,7 @@ def generate_sample(task, *, config, faces=None):
                                  cap=resolution_cap(content['rows'], content['columns'], policy=policy.board),
                                  board_policy=policy.board)
             if full_region:
-                apply_glyph_legibility(appearance, sampled['metadata'])
+                apply_board_legibility(appearance, sampled['metadata'])
             if config.render_mode == 'full_region' and sampled['metadata']['symbol_legibility_enabled']:
                 native_size = _source_size(layout, component, factor, blur, config)
                 captured_size = capture_size(native_size, factor)

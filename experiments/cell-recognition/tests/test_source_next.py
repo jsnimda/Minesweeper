@@ -281,3 +281,22 @@ def test_source_preserves_active_request_when_renderer_wins(monkeypatch):
     assert provenance['requested_progress'] == .5
     assert provenance['sampling']['games'][0]['gameplay_category'] == 'mid'
     assert provenance['realized_progress'] == 1
+
+
+def test_native_and_historical_symbol_diagnostics():
+    from cell_recognition.dataset.schema import _validate_symbol_legibility
+    from synthetic_scenes.minesweeper.renderer import render_visual_board
+
+    _, meta = render_visual_board([[11, 12, 13]], cell_size=16, legibility_capture_scale=(.25, .5))
+    params = meta["style_parameters"]
+    records = params["symbol_legibility"]
+    args = (records, (.25, .5), params, None, True, True)
+    minima = {"flag": (3, 5), "mine": (5, 5)}
+    _validate_symbol_legibility(*args, minima)
+    with pytest.raises(ValueError, match="minimum status"):
+        _validate_symbol_legibility(*args)
+    for record in records.values():
+        record["minimum_met"] = False
+    _validate_symbol_legibility(*args)
+    with pytest.raises(ValueError, match="minimum status"):
+        _validate_symbol_legibility(*args, minima)

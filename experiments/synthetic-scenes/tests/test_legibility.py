@@ -26,10 +26,10 @@ def test_native_detail_not_replaced_by_upscaling():
     assert result['minimum_met']
 
 
-def test_downsampling_enlarges_before_capture():
+def test_downsampling_preserves_native_fit():
     result = fit_symbol('mine', symbol('circle'), size=32, pitch=32, capture_scale=(.25, .25), elevation=1.)
-    assert result['native_dimensions'] == pytest.approx([20., 20.])
-    assert result['final_dimensions'] == pytest.approx([5., 5.])
+    assert result['native_dimensions'] == pytest.approx([10.88, 10.88])
+    assert result['final_dimensions'] == pytest.approx([2.72, 2.72])
     assert result['minimum_met']
 
 
@@ -38,7 +38,7 @@ def test_downsampling_enlarges_before_capture():
 def test_impossible_minimum_does_not_overflow(kind, design):
     options = symbol(design, rotation=20., dx=.05, dy=-.05, flip=True,
                      base='trapezium' if design == 'classic' else 'rounded')
-    result = fit_symbol(kind, options, size=8, pitch=9, capture_scale=(.3, .4), elevation=.85)
+    result = fit_symbol(kind, options, size=8, pitch=9, capture_scale=(.3, .4), elevation=.85, minimum=(7, 7))
     assert result['multiplier'] >= 1
     assert not result['minimum_met'] and result['within_safe_extent']
 
@@ -220,3 +220,54 @@ def test_missing_board_outline():
 
     with pytest.raises(ValueError, match="No outline"):
         tight_glyph_bounds(Font(), "*")
+
+
+@pytest.mark.parametrize("kind,design", [
+    ("flag", d) for d in ("classic", "triangular", "rectangular", "swallowtail", "waving", "google")
+] + [("mine", d) for d in ("classic", "circle", "shaded", "flower", "cartoon_bomb")])
+@pytest.mark.parametrize("size", [8, 12, 16])
+def test_symbol_native_fit(kind, design, size):
+    from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
+
+    policy = LegibilityPolicy.safe()
+    target = getattr(policy, f"min_{kind}_size")
+    options = symbol(design, sx=.65, sy=.85)
+    args = dict(size=size, pitch=size, elevation=1., capture_scale=(1., 1.))
+    original = fit_symbol(kind, options, minimum=(1, 1), **args)
+    fit = fit_symbol(kind, options, minimum=target, **args)
+    native = fit["native_dimensions"]
+    assert native == pytest.approx([v * fit["multiplier"] for v in original["native_dimensions"]])
+    assert fit["within_safe_extent"]
+    assert fit["minimum_met"] == all(v + 1e-7 >= t for v, t in zip(native, target))
+    if size == 16:
+        assert fit["minimum_met"]
+    for scales in ((.25, .5), (2., 3.)):
+        args["capture_scale"] = scales
+        other = fit_symbol(kind, options, minimum=target, **args)
+        assert other.pop("final_dimensions") == pytest.approx([v * min(scales) for v in native])
+        assert other == {k: v for k, v in fit.items() if k != "final_dimensions"}
+
+
+@pytest.mark.parametrize("mine", ["circle", "asterisk"])
+def test_compound_states_use_native_fits(mine):
+    from synthetic_scenes.minesweeper.renderer import render_visual_board
+    from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
+
+    policy = LegibilityPolicy.safe()
+    options = dict(style="windows7", cell_size=10, mine_design=mine, min_flag_size=policy.min_flag_size,
+                   min_mine_size=policy.min_mine_size, minimum_glyph_height=policy.min_glyph_height)
+    cells = [[10, 11, 12, 13, 14, 15]]
+    image, meta = render_visual_board(cells, legibility_capture_scale=(1., 1.), **options)
+    other, scaled = render_visual_board(cells, legibility_capture_scale=(.25, .5), **options)
+    assert image.tobytes() == other.tobytes()
+    records = meta["style_parameters"]["symbol_legibility"]
+    assert records["flag"]["minimum_dimensions"] == [5, 7]
+    assert records["font"]["minimum_glyph_height"] == 8
+    if mine == "asterisk":
+        assert "mine" not in records
+    else:
+        assert records["mine"]["minimum_dimensions"] == [7, 7]
+    for kind, record in records.items():
+        other_record = scaled["style_parameters"]["symbol_legibility"][kind]
+        assert other_record["minimum_met"] == record["minimum_met"]
+        assert other_record["native_dimensions"] == record["native_dimensions"]
