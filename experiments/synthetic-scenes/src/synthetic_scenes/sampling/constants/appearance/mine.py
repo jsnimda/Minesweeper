@@ -6,6 +6,7 @@ MINE_DESIGN_WEIGHTS = {
     "shaded": 15,
     "flower": 15,
     "cartoon_bomb": 10,
+    "asterisk": 10,
 }
 
 WINDOWS7_MINE_VARIANT_WEIGHTS = {

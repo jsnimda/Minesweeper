@@ -316,4 +316,4 @@ def test_symbol_sampling_weights():
     from synthetic_scenes.sampling.constants.appearance.mine import MINE_DESIGN_WEIGHTS
 
     assert FLAG_DESIGN_WEIGHTS == dict(classic=25, triangular=35, rectangular=15, swallowtail=15, waving=10)
-    assert MINE_DESIGN_WEIGHTS == dict(classic=40, circle=20, shaded=15, flower=15, cartoon_bomb=10)
+    assert MINE_DESIGN_WEIGHTS == dict(classic=40, circle=20, shaded=15, flower=15, cartoon_bomb=10, asterisk=10)

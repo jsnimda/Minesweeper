@@ -49,6 +49,9 @@ def test_transform_overrides_and_seeded_reproducibility(symbol, sampler, policy_
     results = draw(11)
     assert results == draw(11)
     for result in results:
+        if result.get("mine_design") == "asterisk":
+            assert result == {"mine_design": "asterisk"}
+            continue
         assert result[f"{symbol}_scale"] == .8 and result[f"{symbol}_flip"] is True
         assert result[f"{symbol}_rotation"] == -10
         assert tuple(result[f"{symbol}_{key}"] for key in ("sx", "sy", "dx", "dy")) == (.9, 1.1, .02, -.03)
@@ -113,6 +116,7 @@ def test_transform_probabilities_and_default_ranges(symbol, sampler, policy_cls,
     policy = policy_cls()
     rng = Random(52)
     results = [sampler(rng, style="flat", mode="mixed", policy=policy) for _ in range(3000)]
+    results = [result for result in results if result.get("mine_design") != "asterisk"]
     for suffix in ("rotation", "sx", "sy", "dx", "dy", "scale"):
         key = f"{symbol}_{suffix}"
         bounds = getattr(constants, key.upper() + "_RANGE")

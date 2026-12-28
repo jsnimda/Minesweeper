@@ -170,3 +170,19 @@ def test_color_policy_round_trip(appearance):
     assert color["foreground_ranges"] == json.loads(json.dumps(appearance.color.foreground_ranges))
     assert SamplingPolicy.from_dict(saved) == policy
     assert SamplingPolicy().appearance == AppearancePolicy.extended()
+
+
+def test_mine_policy_presets_and_serialization():
+    weights = {"classic": 40, "circle": 20, "shaded": 15, "flower": 15, "cartoon_bomb": 10, "asterisk": 10}
+    assert MinePolicy.extended().mine_design_weights == weights
+    assert MinePolicy.safe().mine_design_weights == {**weights, "asterisk": 0}
+    assert MinePolicy() == MinePolicy.extended()
+    assert AppearancePolicy() == AppearancePolicy.extended()
+    assert AppearancePolicy.safe().mine == MinePolicy.safe()
+    assert AppearancePolicy.extended().mine == MinePolicy.extended()
+    custom = AppearancePolicy(font=FontPolicy.safe(), mine={"mine_design_weights": {"asterisk": 1}})
+    for policy in (AppearancePolicy.safe(), AppearancePolicy.extended(), custom):
+        assert AppearancePolicy(**json.loads(json.dumps(asdict(policy)))) == policy
+    assert sample_mine(Random(1), style="classic", mode="mixed", policy=custom.mine) == {"mine_design": "asterisk"}
+    with pytest.raises(ValueError, match="mine_design_weights"):
+        MinePolicy(mine_design_weights={"unknown": 1})

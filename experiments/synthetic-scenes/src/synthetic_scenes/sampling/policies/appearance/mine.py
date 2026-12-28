@@ -21,6 +21,14 @@ class MinePolicy:
     mine_dx_range: tuple[float, float] = mine.MINE_DX_RANGE
     mine_dy_range: tuple[float, float] = mine.MINE_DY_RANGE
 
+    @classmethod
+    def safe(cls):
+        return cls(mine_design_weights={**mine.MINE_DESIGN_WEIGHTS, "asterisk": 0})
+
+    @classmethod
+    def extended(cls):
+        return cls()
+
     def __post_init__(self):
         validate_weights(self.mine_design_weights, set(mine.MINE_DESIGN_WEIGHTS), "mine_design_weights")
         object.__setattr__(self, "mine_design_weights", dict(self.mine_design_weights))

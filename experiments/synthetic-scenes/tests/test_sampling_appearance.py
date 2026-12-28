@@ -151,7 +151,8 @@ def test_named_appearance_ownership_and_serialization(factory):
     assert policy.style.appearance_mode_weights == {"default": 20, "mixed": 80}
     assert policy.color == (default.color.safe() if safe else default.color.extended())
     assert policy.font == (default.font.safe() if safe else default.font.extended())
-    for name in ("surface", "flag", "mine", "padding", "cross"):
+    assert policy.mine == (default.mine.safe() if safe else default.mine.extended())
+    for name in ("surface", "flag", "padding", "cross"):
         assert getattr(policy, name) == getattr(default, name)
     assert AppearancePolicy(**json.loads(json.dumps(asdict(policy)))) == policy
     policy.style.board_style_weights.clear()
@@ -320,3 +321,17 @@ def test_crosses_independent_of_color_draws(palette_stub, monkeypatch):
         for parameter in ("span", "thickness", "cap"):
             key = f"{role}_{parameter}"
             assert first[key] == second[key]
+
+
+@pytest.mark.parametrize("policy", [AppearancePolicy.safe(), AppearancePolicy.extended()])
+def test_mixed_mine_eligibility(policy, palette_stub):
+    rng = Random(420)
+    designs = set()
+    for _ in range(500):
+        result = sampler.sample_appearance(rng, split="train", policy=policy)
+        appearance = result["appearance"]
+        if result["metadata"]["appearance_mode"] == "default":
+            assert "mine_design" not in appearance
+        else:
+            designs.add(appearance["mine_design"])
+    assert designs == {design for design, weight in policy.mine.mine_design_weights.items() if weight}

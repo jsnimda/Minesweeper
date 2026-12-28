@@ -13,6 +13,8 @@ def sample_mine(rng, *, style, mode, policy: MinePolicy):
     if mode == "default":
         return {"mine_variant": choose(rng, policy.windows7_mine_variant_weights)} if style == "windows7" else {}
     values = {"mine_design": choose(rng, policy.mine_design_weights)}
+    if values["mine_design"] == "asterisk":
+        return values
     if rng.random() < policy.mine_distortion_probability:
         values["mine_sx"] = rng.uniform(*policy.mine_sx_range)
         values["mine_sy"] = rng.uniform(*policy.mine_sy_range)

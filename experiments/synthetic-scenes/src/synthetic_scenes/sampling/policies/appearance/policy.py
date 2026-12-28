@@ -29,6 +29,7 @@ class AppearancePolicy:
         return cls(
             color=ColorPolicy.safe(),
             font=FontPolicy.safe(),
+            mine=MinePolicy.safe(),
         )
 
     @classmethod
