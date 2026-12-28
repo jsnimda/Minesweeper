@@ -142,6 +142,10 @@ def _reflections():
 
 
 _PATHS = {cone: silhouette(cone) for cone in REAR_SPIKES + SILHOUETTE_SPIKES + FRONT_SPIKES}
+# Skia classifies convexity lazily, which can change antialiased pixels after a larger draw.
+for path in _PATHS.values():
+    path.isConvex()
+
 _GRADIENTS = {cone: _cone_gradient(cone) for cone in _PATHS}
 _BASE_SHADOWS = {cone: (_base_shadow(cone),) for cone in _PATHS if cone.base_shadow}
 _REFLECTIONS = _reflections()

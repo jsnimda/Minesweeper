@@ -1,5 +1,7 @@
 """Projected geometry and production rendering of the metallic mine."""
 
+import subprocess
+import sys
 from dataclasses import replace
 from math import cos, hypot, radians, sin, sqrt
 
@@ -61,6 +63,40 @@ def test_spherical_attachment_and_tangents(cone):
         v = (y*cos(angle) - x*sin(angle))/b
         assert u*u + v*v == pytest.approx(1, abs=1e-5)
         assert abs(v) * (hypot(tx, ty) - d)/b == pytest.approx(1, abs=1e-4)
+
+
+def test_cone_pixels_independent_of_draw_order():
+    # Earlier geometry tests can classify Skia paths in this process.
+    subprocess.run([sys.executable, "-c", """
+import skia
+from synthetic_scenes.minesweeper import shaded_mine as metal
+
+cone = metal.REAR_SPIKES[0]
+path = metal._PATHS[cone]
+geometry = path.serialize().bytes()
+
+def pixels(body, small=True):
+    surface = skia.Surface(512, 512)
+    canvas = surface.getCanvas()
+    canvas.clear(0xffffffff)
+    if small:
+        # Board 44, row 5, column 6.
+        canvas.setMatrix(skia.Matrix.MakeAll(
+            0.04770822450518608, 0.0067049539647996426, 206.07022094726562,
+            -0.006369706243276596, 0.04532281309366226, 176.8280029296875,
+            0, 0, 1))
+    metal.draw_cone(canvas, cone, body)
+    return surface.makeImageSnapshot().toarray().tobytes()
+
+colors = ("#476890", None, "#ff0000")
+initial = {body: pixels(body) for body in colors}
+for body in colors:
+    assert pixels(body) == initial[body]
+pixels(colors[0], small=False)
+for body in reversed(colors):
+    assert pixels(body) == initial[body], body
+assert path.serialize().bytes() == geometry
+"""], check=True)
 
 
 def test_cone_inventory():
