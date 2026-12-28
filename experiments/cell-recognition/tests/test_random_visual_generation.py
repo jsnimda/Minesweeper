@@ -36,6 +36,15 @@ def test_source_and_annotation_roundtrip(style):
     validate_annotation(annotation)
     validate_provenance(annotation, np.asarray(annotation['source']['cell_states']),
                         source_pitch(annotation['source']), SavedGenerationConfig(config.to_dict()))
+    sampled = annotation['provenance']['sampling']['games'][0]
+    assert 'symbol_legibility_enabled' not in sampled
+    assert sampled['min_flag_size'] == [3, 5] and sampled['min_mine_size'] == [5, 5]
+    for key in ('min_flag_size', 'min_mine_size'):
+        bad = deepcopy(annotation)
+        bad['provenance']['sampling']['games'][0][key][0] += 1
+        with pytest.raises(ValueError, match='symbol minimum'):
+            validate_provenance(bad, np.asarray(bad['source']['cell_states']),
+                                source_pitch(bad['source']), SavedGenerationConfig(config.to_dict()))
     assert annotation['source']['status'] is None
     assert annotation['provenance']['generation_mode'] == 'random'
     for key in ('mine_count', 'mine_density', 'requested_progress', 'realized_progress', 'elapsed_seconds'):

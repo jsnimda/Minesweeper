@@ -248,7 +248,7 @@ def test_asterisk_ignores_graphical_transforms(fit):
 
     options = dict(style="windows7", cell_size=16, mine_design="asterisk", font_scale=.4)
     if fit:
-        options.update(legibility_capture_scale=(.5, .5), minimum_glyph_height=8.)
+        options.update(legibility_capture_scale=(.5, .5), minimum_glyph_height=8., min_flag_size=(3, 5), min_mine_size=(5, 5))
     states = [[11, 12, 13, 15]]
     image, meta = render_visual_board(states, **options)
     moved, _ = render_visual_board(states, **options, mine_scale=.6, mine_rotation=15., mine_flip=True,
@@ -271,7 +271,7 @@ def test_asterisk_preserves_digit_fitting_and_position(height):
     from synthetic_scenes.minesweeper.renderer import render_visual_board
 
     options = dict(style="classic", cell_size=16, font_scale=.4, font_dx=.03, font_dy=-.02,
-                   font_sx=.9, font_sy=1.1, legibility_capture_scale=(1., 1.), minimum_glyph_height=height)
+                   font_sx=.9, font_sy=1.1, legibility_capture_scale=(1., 1.), minimum_glyph_height=height, min_flag_size=(3, 5), min_mine_size=(5, 5))
     states = [[1, 2, 14, 11, 12, 13]]
     graphical, reference = render_visual_board(states, mine_design="circle", **options)
     image, meta = render_visual_board(states, mine_design="asterisk", **options)

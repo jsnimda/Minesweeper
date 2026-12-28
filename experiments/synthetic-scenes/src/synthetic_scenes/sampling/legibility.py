@@ -1,38 +1,28 @@
-"""Board-level activation and capture-scale assignment."""
-import random
+"""Native board requirements and capture diagnostics."""
 
 
-def legibility_enabled(policy, game_seed):
-    """Sample a validated policy without consuming the scene RNG."""
-    if policy.probability in (0, 1):
-        return policy.probability == 1
-    return random.Random(f"symbol_legibility:{game_seed}").random() < policy.probability
+def sample_legibility(policy):
+    return {"min_flag_size": policy.min_flag_size, "min_mine_size": policy.min_mine_size,
+            "minimum_glyph_height": policy.min_glyph_height}
 
 
-def sample_legibility(policy, game_seed):
-    enabled = legibility_enabled(policy, game_seed)
-    return {"symbol_legibility_enabled": enabled,
-            "min_flag_size": policy.min_flag_size, "min_mine_size": policy.min_mine_size,
-            "minimum_glyph_height": policy.minimum_glyph_height(enabled)}
-
-
-def apply_board_legibility(appearance, sampled):
-    height = sampled.get("minimum_glyph_height")
-    if height is not None:
-        appearance["minimum_glyph_height"] = height
-    if sampled["symbol_legibility_enabled"]:
-        for key in ("min_flag_size", "min_mine_size"):
-            if key in sampled:
-                appearance[key] = sampled[key]
+def apply_board_legibility(appearance, sampled, capture_scale):
+    keys = ("minimum_glyph_height", "min_flag_size", "min_mine_size")
+    for key in keys:
+        if sampled.get(key) is not None:
+            appearance[key] = sampled[key]
+        elif key in sampled:
+            appearance.pop(key, None)
+    if any(appearance.get(key) is not None for key in keys):
+        appearance["legibility_capture_scale"] = list(capture_scale)
+    else:
+        appearance.pop("legibility_capture_scale", None)
 
 
 def apply_scene_legibility(scene, metadata, capture_scale):
-    """Apply the already sampled decision using the fitted capture scale."""
     games = [w["content"] for w in scene["windows"] if w["type"] == "minesweeper"]
     for game, sampled in zip(games, metadata["games"], strict=True):
-        apply_board_legibility(game["appearance"], sampled)
-        if sampled["symbol_legibility_enabled"]:
-            game["appearance"]["legibility_capture_scale"] = list(capture_scale)
+        apply_board_legibility(game["appearance"], sampled, capture_scale)
 
 
 def ensure_native_cell_size(game, sampled, *, rng, board_policy=None, display_scale=1.):

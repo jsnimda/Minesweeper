@@ -115,17 +115,17 @@ def test_shared_legibility_policy_default_and_roundtrip():
     from cell_recognition.dataset.schema import config_fingerprint
 
     config = GenerationConfig()
-    assert config.sampling.legibility.probability == 1.
-    assert preset('smoke').sampling.legibility.probability == 1.
-    off = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy.extended(probability=0.)))
+    assert config.sampling.legibility == LegibilityPolicy.extended()
+    assert preset('smoke').sampling.legibility == LegibilityPolicy.extended()
+    off = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy(min_flag_size=None)))
     assert off.to_dict()['sampling']['legibility'] == {
-        'probability': 0., 'min_flag_size': (3, 5), 'min_mine_size': (5, 5),
-        'min_glyph_height': 5., 'glyph_requires_symbol_activation': False
+        'min_flag_size': None, 'min_mine_size': (5, 5),
+        'min_glyph_height': 5.
     }
     assert 'enforce_symbol_legibility' not in off.to_dict()
     assert GenerationConfig.from_dict(off.to_dict()).to_dict() == off.to_dict()
     assert config_fingerprint(config) != config_fingerprint(off)
-    assert off.sampling.legibility == LegibilityPolicy.extended(probability=0.)
+    assert off.sampling.legibility == LegibilityPolicy(min_flag_size=None)
 
 
 def test_generation_config_rejects_ordinary_resize_with_target_pitch():

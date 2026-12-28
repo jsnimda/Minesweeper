@@ -16,6 +16,28 @@ from .loader import NumericDataset
 def _read_configuration(data):
     """Translate legacy numeric metadata only for read-only dataset verification."""
     sampling = data["sampling"]
+    if "probability" in sampling["legibility"]:
+        # Verification uses counts and assignments, never replays historical fitting.
+        data = deepcopy(data)
+        sampling = data["sampling"]
+        old = sampling["legibility"]
+        probability = old.pop("probability")
+        if type(probability) not in (int, float) or not 0 <= probability <= 1:
+            raise ValueError("Invalid historical legibility probability")
+        if "min_glyph_height" in old:
+            if type(old.pop("glyph_requires_symbol_activation", None)) is not bool:
+                raise ValueError("Invalid historical glyph activation")
+        else:
+            mode = old.pop("glyph_mode", None)
+            heights = {None: 5., "off": None, "safe": 8., "extended": 5.}
+            if mode not in heights:
+                raise ValueError("Invalid historical glyph mode")
+            old["min_glyph_height"] = heights[mode]
+        for key in ("min_flag_size", "min_mine_size"):
+            if key in old and old[key] is None:
+                raise ValueError("Invalid historical symbol minimum")
+        if not {"min_flag_size", "min_mine_size"}.intersection(old):
+            old.update(min_flag_size=(3, 5), min_mine_size=(5, 5))
     if "generation_mode" in sampling["gameplay"]:
         data = deepcopy(data)
         sampling = data["sampling"]
@@ -53,12 +75,6 @@ def _read_configuration(data):
                                                 if band[0] >= snapshot["native_minimum"]],
                  target_pitch_distribution=[[band, 1] for band in snapshot["bands"]],
                  resolution_caps={name: limits[item["range"][1]] for name, item in categories.items()})
-    legibility = sampling["legibility"]
-    mode = legibility.pop("glyph_mode", None)
-    heights = {None: 5., "off": None, "safe": 8., "extended": 5.}
-    if mode not in heights:
-        raise ValueError("Invalid historical glyph mode")
-    legibility.update(min_glyph_height=heights[mode], glyph_requires_symbol_activation=mode is None)
     return GenerationConfig.from_dict(data)
 
 

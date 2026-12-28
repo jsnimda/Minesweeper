@@ -86,7 +86,7 @@ def _sample_visual_scene(rng, *, policy, split):
     capture = sample_capture(rng, policy=policy.capture)
     metadata = {'games': [{'board': board, 'gameplay_category': None, 'generation_mode': 'random',
                            'appearance': appearance['metadata'],
-                           **sample_legibility(policy.legibility, seed)}],
+                           **sample_legibility(policy.legibility)}],
                 'capture': capture['metadata']}
     ensure_native_cell_size(content, metadata["games"][0], rng=rng, board_policy=policy.board)
     return {'scene': scene, 'capture': capture['parameters'], 'metadata': metadata}
@@ -152,7 +152,7 @@ def generate_source(*, split, index, attempt, config):
     image, annotations = render_native((1., 1.))
     image, annotations, target = capture_grid(
         image, annotations, rng=rng, policy=policy, sampled=sampled, budget=budget,
-        rerender=render_native if sampled['metadata']['games'][0]['symbol_legibility_enabled'] else None)
+        rerender=render_native if 'legibility_capture_scale' in appearance else None)
     if image.mode != 'RGB' or not within_image_budget(image.size, budget):
         raise SourceRejected('Invalid captured RGB image or source budget', reason='source_budget')
     board = annotations['boards'][0]

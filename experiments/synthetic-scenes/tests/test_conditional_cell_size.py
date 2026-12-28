@@ -156,11 +156,11 @@ def test_custom_resolution_policy_and_fitting():
     board = BoardPolicy(board_dimension_distribution=distribution, resolution_caps={"short": 32, "wide": 24},
                         min_native_cell_size=12, min_target_pitch=12.5, target_pitch=True)
     policy = SamplingPolicy(board=board, capture={"resize_probability": 0},
-                            legibility=LegibilityPolicy(min_glyph_height=9., glyph_requires_symbol_activation=False))
+                            legibility=LegibilityPolicy(min_glyph_height=9.))
     restored = SamplingPolicy.from_dict(json.loads(json.dumps(policy.to_dict())))
     assert restored == policy
     assert restored.board.resolution_caps == {"short": 32, "wide": 24}
-    assert restored.legibility.minimum_glyph_height(False) == 9.
+    assert restored.legibility.min_glyph_height == 9.
     assert resolution_cap(14, 5, policy=board) == 32
     assert resolution_cap(5, 15, policy=board) == 24
     rng = Random(42)

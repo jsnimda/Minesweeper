@@ -13,10 +13,12 @@ from synthetic_scenes.preparation import prepare_scene
 from synthetic_scenes.source_rejection import SourceRejected
 
 
-def test_sampled_game_appearance_matches_public_schema(font_faces, prepared_fonts):
+def test_sampled_game_appearance_matches_public_schema(prepared_fonts):
     config = DetectionSamplingConfig(scene_mode={'game': 1})
     for seed in range(100):
-        scene = sample_scene(seed, config=config, faces=font_faces)
+        # Native glyph measurement requires the real weight inventory. Keep capture
+        # rejection separate from this public appearance schema check.
+        scene = sample_scene(seed, config=config, capture_enabled=False)
         SceneSpec.model_validate(scene)
 
 

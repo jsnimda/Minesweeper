@@ -164,7 +164,7 @@ def test_native_board_glyphs_independent_of_capture():
     plain = unraised["style_parameters"]["symbol_legibility"]["font"]
     assert plain["effective_scale"] == pytest.approx(record["effective_scale"] * .95)
     _, disabled = render_visual_board(cells, legibility_capture_scale=(.5, .5))
-    assert set(disabled["style_parameters"]["symbol_legibility"]) == {"flag", "mine"}
+    assert "symbol_legibility" not in disabled["style_parameters"]
 
 
 @pytest.mark.usefixtures("prepared_fonts")
@@ -271,3 +271,34 @@ def test_compound_states_use_native_fits(mine):
         other_record = scaled["style_parameters"]["symbol_legibility"][kind]
         assert other_record["minimum_met"] == record["minimum_met"]
         assert other_record["native_dimensions"] == record["native_dimensions"]
+
+
+@pytest.mark.parametrize("style", ["classic", "windows7", "microsoft", "google", "flat", "rounded"])
+@pytest.mark.parametrize("size", [8, 64])
+@pytest.mark.parametrize("enabled", [set(), {"font"}, {"flag"}, {"mine"}, {"font", "flag", "mine"}])
+def test_independent_native_requirements(style, size, enabled):
+    from synthetic_scenes.minesweeper.renderer import render_visual_board
+
+    cells = [[1, 14, 10, 11, 12, 13]]
+    if style == "windows7":
+        cells[0].append(15)
+    options = dict(style=style, cell_size=size, mine_design="circle", font_scale=.6,
+                   flag_scale=.7, mine_scale=.7)
+    original, _ = render_visual_board(cells, **options)
+    requirements = dict(minimum_glyph_height=5. if "font" in enabled else None,
+                        min_flag_size=(3, 5) if "flag" in enabled else None,
+                        min_mine_size=(5, 5) if "mine" in enabled else None)
+    image, meta = render_visual_board(cells, **options, **requirements)
+    records = meta["style_parameters"].get("symbol_legibility", {})
+    assert set(records) == enabled
+    if size == 64 or not enabled:
+        assert image.tobytes() == original.tobytes()
+        assert all(record["multiplier"] == 1 for record in records.values())
+    for factor in (.5, 2.):
+        captured, other = render_visual_board(cells, **options, **requirements,
+                                              legibility_capture_scale=(factor, factor))
+        assert captured.tobytes() == image.tobytes()
+        for kind, record in records.items():
+            scaled = other["style_parameters"]["symbol_legibility"][kind]
+            assert scaled.pop("final_dimensions") == pytest.approx([v * factor for v in record["native_dimensions"]])
+            assert scaled == {key: value for key, value in record.items() if key != "final_dimensions"}

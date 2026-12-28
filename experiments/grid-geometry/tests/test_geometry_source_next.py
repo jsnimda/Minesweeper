@@ -7,7 +7,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from synthetic_scenes.sampling.legibility import legibility_enabled
+from synthetic_scenes.sampling.legibility import sample_legibility
 from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
 from PIL import Image
 
@@ -97,7 +97,7 @@ def _install_fakes(monkeypatch):
         request = {'mode': mode, 'windows': [{'type': 'minesweeper', 'content': game}] * count,
                    'screen': {'width': 1200, 'height': 800, 'scale': 1},
                    'desktop': {}, 'layout_seed': 3}
-        return {'scene': request, 'capture': capture_parameters(1.), 'metadata': {'games': [{'symbol_legibility_enabled': legibility_enabled(policy.legibility, game['seed'])} for _ in range(count)]}}
+        return {'scene': request, 'capture': capture_parameters(1.), 'metadata': {'games': [sample_legibility(policy.legibility) for _ in range(count)]}}
     def fit(game, mode, budget, minimum):
         calls.append(('fit', mode, deepcopy(budget), minimum))
         assert game['appearance']['cell_size'] == minimum == 30
@@ -145,7 +145,7 @@ def test_source_generation(monkeypatch, objective, modes, expected):
     assert provenance['native_size'] == (100, 80)
     assert len(provenance['sampling']['games']) == (1 if objective in ('boundary', 'interior') else 0)
     if objective in ('boundary', 'interior'):
-        assert type(provenance['sampling']['games'][0]['symbol_legibility_enabled']) is bool
+        assert provenance['sampling']['games'][0]['min_flag_size'] == (3, 5)
     assert provenance['capture_transform']['actual_scale'] == (1., 1.)
     if expected in ('game', 'grid'):
         assert next(call for call in calls if call[0] == 'fit')[3] == 30
@@ -288,16 +288,16 @@ def test_source_forwards_attempt_local_preparation(monkeypatch):
     assert options['window_plan'] is plan
 
 
-@pytest.mark.parametrize('probability', [0., 1.])
-def test_legibility_native_source(monkeypatch, probability):
+@pytest.mark.parametrize('enabled', [False, True])
+def test_legibility_native_source(monkeypatch, enabled):
     _install_fakes(monkeypatch)
     weights = deepcopy(ObservationPolicy().source_mode_weights)
     weights['interior'] = {'game': 1}
     config = GeometrySamplingConfig(observation=ObservationPolicy(source_mode_weights=weights))
-    config = replace(config, policy=replace(config.policy, legibility=LegibilityPolicy(probability)))
+    config = replace(config, policy=replace(config.policy, legibility=LegibilityPolicy() if enabled else LegibilityPolicy(None, None, None)))
     _, _, provenance = source.generate_source(random.Random(2), split='val', config=config, objective='interior')
-    assert provenance['sampling']['games'][0]['symbol_legibility_enabled'] is bool(probability)
+    assert provenance['sampling']['games'][0]['min_flag_size'] == ((3, 5) if enabled else None)
     requested = provenance['requested_scene']['windows'][0]['content']['appearance']
     fitted = provenance['fitted_scene']['windows'][0]['content']['appearance']
     assert 'legibility_capture_scale' not in requested
-    assert fitted.get('legibility_capture_scale') == ([1., 1.] if probability else None)
+    assert fitted.get('legibility_capture_scale') == ([1., 1.] if enabled else None)

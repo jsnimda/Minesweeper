@@ -395,7 +395,7 @@ def render_board(
         raise ValueError(f"Default font {font_family!r} does not support weight {700 if bold else 400}")
     font = font_for(font_family, size*font_scale, bold)
     legibility = {}
-    if minimum_glyph_height is not None or legibility_capture_scale is not None:
+    if any(value is not None for value in (minimum_glyph_height, min_flag_size, min_mine_size)):
         from .legibility import fit_symbol, validate_capture_scale
         capture_scale = (validate_capture_scale(legibility_capture_scale)
                          if legibility_capture_scale is not None else (1., 1.))
@@ -405,18 +405,21 @@ def render_board(
             font_family, bold, size, font_scale, font_sx, font_sy, font_dx, font_dy,
             minimum_glyph_height, elevation, capture_scale)
         legibility['font'] = font_record
-    if legibility_capture_scale is not None:
+    if min_flag_size is not None or min_mine_size is not None:
         for kind in ('flag', 'mine'):
             options = resolved_symbols[kind]
             if options["design"] == "asterisk":
                 continue
             minimum = min_flag_size if kind == "flag" else min_mine_size
+            if minimum is None:
+                continue
             record = fit_symbol(kind, options, size=size, pitch=pitch, minimum=minimum,
                                 capture_scale=capture_scale, elevation=elevation)
             options['scale'] *= record['multiplier']
             legibility[kind] = record
         # Enlarged symbols must use the same two-pass order as explicit transforms.
-        flag_transformed |= legibility['flag']['multiplier'] > 1
+        if 'flag' in legibility:
+            flag_transformed |= legibility['flag']['multiplier'] > 1
         if 'mine' in legibility:
             mine_transformed |= legibility['mine']['multiplier'] > 1
 

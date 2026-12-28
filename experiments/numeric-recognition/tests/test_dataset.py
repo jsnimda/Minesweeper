@@ -282,7 +282,7 @@ def test_actual_renderer_sample_when_assets_available(style, render_mode):
 def test_numeric_legibility_defaults_do_not_change_board_policy():
     config = preset('smoke')
     assert (config.min_ink_width,config.min_ink_height,config.min_ink_gap) == (3.,5.,2.)
-    assert config.sampling.legibility.probability == .5
+    assert config.sampling.legibility.min_flag_size == (3, 5)
 
 
 @pytest.mark.parametrize('scale,expected', [(1.,1.), (.5,2.04)])
@@ -476,8 +476,7 @@ def test_legacy_numeric_configuration_reader():
     sampling["legibility"] = {"probability": .5}
     restored = _read_configuration(data).sampling
     assert restored.board.resolution_caps["small"] == 48
-    assert restored.legibility.minimum_glyph_height(False) is None
-    assert restored.legibility.minimum_glyph_height(True) == 5.
+    assert restored.legibility.min_glyph_height == 5.
     assert "resolution" in board
 
 
@@ -493,3 +492,19 @@ def test_read_historical_gameplay_configuration():
     old.update(generation_mode='normal', question_mark_probability=.1, question_mark_count_range=[1, 3])
     assert _read_configuration(data).sampling.gameplay.question_mark_probability == .1
     assert old['question_mark_count_range'] == [1, 3]
+
+
+def test_read_historical_activation_policy_without_rewriting_saved_config():
+    from numeric_recognition.dataset.validation import _read_configuration
+
+    data = preset('smoke').to_dict()
+    old = data['sampling']['legibility']
+    old.update(probability=.5, glyph_requires_symbol_activation=True)
+    restored = _read_configuration(data)
+    assert restored.sampling.legibility.min_glyph_height == 5.
+    assert old['probability'] == .5 and old['glyph_requires_symbol_activation'] is True
+    with pytest.raises(ValueError):
+        GenerationConfig.from_dict(data)
+    old['probability'] = -1.
+    with pytest.raises(ValueError, match="historical legibility probability"):
+        _read_configuration(data)

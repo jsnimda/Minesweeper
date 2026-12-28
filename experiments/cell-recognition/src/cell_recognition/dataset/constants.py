@@ -1,7 +1,5 @@
 """Dataset split names and shared preset counts."""
 
-SYMBOL_LEGIBILITY_PROBABILITY = 1.0
-
 GAMEPLAY_MODE_WEIGHTS = {
     "normal": 50,
     "random": 50,

@@ -12,7 +12,7 @@ from synthetic_scenes import preparation, pitch_capture
 from synthetic_scenes.render import PlacementError
 from synthetic_scenes.generation import sample_attempt_seed
 from synthetic_scenes.sampling import scene as shared_scene
-from synthetic_scenes.sampling.legibility import legibility_enabled
+from synthetic_scenes.sampling.legibility import sample_legibility
 from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
 
 
@@ -25,7 +25,7 @@ def _fake_pipeline(monkeypatch, *, target=13.6):
                 'appearance': {'cell_size': 10, 'style': 'classic'}}
         return {'scene': {'mode': mode, 'windows': [{'type': 'minesweeper', 'content': game}]},
                 'capture': {'resize_factor': 1., 'resampling': Image.Resampling.LANCZOS,
-                            'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}, 'metadata': {'games': [{'gameplay_category': 'mid', 'board': {}, 'symbol_legibility_enabled': legibility_enabled(policy.legibility, game['seed'])}], 'capture': {}}}
+                            'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}, 'metadata': {'games': [{'gameplay_category': 'mid', 'board': {}, **sample_legibility(policy.legibility)}], 'capture': {}}}
     def fit(game, mode, budget, minimum):
         calls.append(('fit', mode, deepcopy(budget), minimum))
     def render(prepared, **kwargs):
@@ -170,8 +170,8 @@ def test_real_gapped_render_uses_full_lattice(monkeypatch, style, target):
 
 
 @pytest.mark.parametrize('status', ['new', 'won', 'lost'])
-@pytest.mark.parametrize('height,probability', [(5., 1.), (8., 0.), (8., 1.), (9., 0.), (None, 0.), (None, 1.)])
-def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, height, probability):
+@pytest.mark.parametrize('height,enabled', [(5., True), (8., False), (8., True), (9., False), (None, False), (None, True)])
+def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, height, enabled):
     from cell_recognition.dataset.generator import _manifest
     from cell_recognition.dataset.schema import build_annotation, validate_annotation
     config = GenerationConfig(gameplay_mode_weights={'normal': 1})
@@ -183,7 +183,7 @@ def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, he
     appearance = replace(policy.appearance, style=replace(policy.appearance.style,
                          board_style_weights={'classic': 1}, appearance_mode_weights={'default': 1}))
     config = replace(config, sampling=replace(policy, board=board, gameplay=gameplay, appearance=appearance,
-                                      legibility=LegibilityPolicy(probability, height, False)))
+                                      legibility=LegibilityPolicy(height) if enabled else LegibilityPolicy(height, None, None)))
     monkeypatch.setattr(pitch_capture, 'sample_target_pitch', lambda *args, **kwargs: 13.6)
     image, annotations, provenance = source.generate_source(split='train', index=0, attempt=0, config=config)
     manifest = _manifest(tmp_path / 'normal', config)
@@ -200,9 +200,9 @@ def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, he
 @pytest.mark.parametrize('policy,expected', [
     (LegibilityPolicy.safe(), {'font', 'flag'}),
     (LegibilityPolicy.extended(), {'font', 'flag'}),
-    (LegibilityPolicy.safe(probability=0.), {'font'}),
-    (LegibilityPolicy(0., 7., True), set()),
-    (LegibilityPolicy(1., None, False), {'flag'}),
+    (LegibilityPolicy.safe(min_flag_size=None, min_mine_size=None), {'font'}),
+    (LegibilityPolicy(None, None, None), set()),
+    (LegibilityPolicy(None), {'flag'}),
 ])
 def test_asterisk_annotation_legibility(monkeypatch, tmp_path, policy, expected):
     from cell_recognition.dataset.generator import _manifest
@@ -245,24 +245,26 @@ def test_graphical_mine_measurement_required(design):
     from synthetic_scenes.minesweeper.renderer import render_visual_board
 
     _, meta = render_visual_board([[11, 12, 13]], mine_design=design, cell_size=32,
-                                  legibility_capture_scale=(1., 1.))
+                                  legibility_capture_scale=(1., 1.), min_flag_size=(3, 5), min_mine_size=(5, 5))
     params = meta['style_parameters']
     records = params['symbol_legibility']
-    _validate_symbol_legibility(records, (1., 1.), params, None, True, True)
+    _validate_symbol_legibility(records, (1., 1.), params, None, True, True,
+                                {'flag': (3, 5), 'mine': (5, 5)}, deterministic=True)
     del records['mine']
     with pytest.raises(ValueError, match='flag mine'):
-        _validate_symbol_legibility(records, (1., 1.), params, None, True, True)
+        _validate_symbol_legibility(records, (1., 1.), params, None, True, True,
+                                {'flag': (3, 5), 'mine': (5, 5)}, deterministic=True)
 
 
-@pytest.mark.parametrize('probability', [0., 1.])
-def test_probability_uses_actual_capture_scale(monkeypatch, probability):
+@pytest.mark.parametrize('enabled', [False, True])
+def test_minima_use_actual_capture_scale(monkeypatch, enabled):
     _fake_pipeline(monkeypatch)
     config = _unrestricted_config()
-    config = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy.extended(probability=probability)))
+    config = replace(config, sampling=replace(config.sampling, legibility=LegibilityPolicy() if enabled else LegibilityPolicy(None, None, None)))
     _, _, provenance = source.generate_source(split='val', index=5, attempt=2, config=config)
-    assert provenance['sampling']['games'][0]['symbol_legibility_enabled'] is bool(probability)
+    assert provenance['sampling']['games'][0]['min_flag_size'] == ((3, 5) if enabled else None)
     appearance = provenance['fitted_scene']['windows'][0]['content']['appearance']
-    assert appearance.get('legibility_capture_scale') == (list(provenance['capture_transform']['actual_scale']) if probability else None)
+    assert appearance.get('legibility_capture_scale') == (list(provenance['capture_transform']['actual_scale']) if enabled else None)
 
 
 def test_source_preserves_active_request_when_renderer_wins(monkeypatch):
@@ -287,9 +289,11 @@ def test_native_and_historical_symbol_diagnostics():
     from cell_recognition.dataset.schema import _validate_symbol_legibility
     from synthetic_scenes.minesweeper.renderer import render_visual_board
 
-    _, meta = render_visual_board([[11, 12, 13]], cell_size=16, legibility_capture_scale=(.25, .5))
+    _, meta = render_visual_board([[11, 12, 13]], cell_size=16, legibility_capture_scale=(.25, .5), min_flag_size=(3, 5), min_mine_size=(5, 5))
     params = meta["style_parameters"]
     records = params["symbol_legibility"]
+    for record in records.values():
+        del record["original_dimensions"]
     args = (records, (.25, .5), params, None, True, True)
     minima = {"flag": (3, 5), "mine": (5, 5)}
     _validate_symbol_legibility(*args, minima)

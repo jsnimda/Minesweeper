@@ -16,8 +16,9 @@ def validate_capture_scale(scale):
     return tuple(scale)
 
 
-def _record(multiplier, sampled_scale, native, final, target, safe):
+def _record(multiplier, sampled_scale, original, native, final, target, safe):
     return {'multiplier': multiplier, 'sampled_scale': sampled_scale,
+            'original_dimensions': list(original),
             'effective_scale': sampled_scale * multiplier, 'native_dimensions': list(native),
             'final_dimensions': list(final), 'minimum_dimensions': list(target),
             'minimum_met': all(a + 1e-7 >= t for a, t in zip(native, target)),
@@ -85,9 +86,11 @@ def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, minimum_glyph_height,
     cap = _safe_multiplier(size, half_extents, offset)
     multiplier = min(required, cap, 4.) if safe else 1.
     font = font_factory(em * multiplier)
-    native = (min(widths) * multiplier, native_height * multiplier)
+    original = (min(widths), native_height)
+    native = tuple(value * multiplier for value in original)
     return font, {
         'multiplier': multiplier, 'sampled_scale': scale, 'effective_scale': scale * multiplier,
+        'original_dimensions': list(original),
         'native_dimensions': list(native),
         'final_dimensions': [v * s for v, s in zip(native, capture_scale, strict=True)],
         'minimum_glyph_height': minimum_glyph_height,
@@ -137,5 +140,5 @@ def fit_symbol(kind, options, *, size, pitch, capture_scale, elevation, minimum=
     final = tuple(v * min(capture_scale) for v in native)
     target = minimum if minimum is not None else (EXTENDED_MIN_FLAG_SIZE if kind == 'flag' else EXTENDED_MIN_MINE_SIZE)
     multiplier = min(_required(native, target), _safe_multiplier(size, half, offset))
-    return _record(multiplier, options['scale'], tuple(v*multiplier for v in native), tuple(v*multiplier for v in final),
+    return _record(multiplier, options['scale'], native, tuple(v*multiplier for v in native), tuple(v*multiplier for v in final),
                    target, _safe(size, tuple(v*multiplier for v in half), offset))

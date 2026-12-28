@@ -94,6 +94,7 @@ def _accepted_fields(metadata):
                       realized_progress=_progress_bin(provenance['realized_progress']))
     if 'symbol_legibility_enabled' in sampling:
         fields['symbol_legibility_enabled'] = 'yes' if sampling['symbol_legibility_enabled'] else 'no'
+    if 'min_flag_size' in sampling or 'symbol_legibility_enabled' in sampling:
         fields['symbol_legibility_enlarged'] = 'yes' if any(
             record['multiplier'] > 1 for record in params.get('symbol_legibility', {}).values()) else 'no'
     for kind, record in params.get('symbol_legibility', {}).items():

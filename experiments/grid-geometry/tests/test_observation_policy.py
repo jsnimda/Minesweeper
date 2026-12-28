@@ -204,12 +204,12 @@ def test_shared_legibility_snapshot_round_trip():
     from grid_geometry.dataset.config_identity import config_fingerprint
     from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
     config = GeometrySamplingConfig()
-    assert config.policy.legibility.probability == .5
-    off = replace(config, policy=replace(config.policy, legibility=LegibilityPolicy(0.)))
+    assert config.policy.legibility == LegibilityPolicy.extended()
+    off = replace(config, policy=replace(config.policy, legibility=LegibilityPolicy(min_flag_size=None)))
     data = off.to_dict()
     assert data['policy']['legibility'] == {
-        'probability': 0., 'min_flag_size': (3, 5), 'min_mine_size': (5, 5),
-        'min_glyph_height': 5., 'glyph_requires_symbol_activation': True
+        'min_flag_size': None, 'min_mine_size': (5, 5),
+        'min_glyph_height': 5.
     }
     assert GeometrySamplingConfig.from_dict(data).to_dict() == data
     assert config_fingerprint({'sampling': config.to_dict()}) != config_fingerprint({'sampling': data})

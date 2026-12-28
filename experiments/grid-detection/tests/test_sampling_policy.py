@@ -114,11 +114,11 @@ def test_prepared_sampling_preserves_seeded_scene_and_window_indices(monkeypatch
 
 @pytest.mark.parametrize('augment', [False, True])
 def test_legibility_uses_prepared_capture_scale(monkeypatch, font_faces, augment):
-    config = DetectionSamplingConfig(scene_mode={'game': 1}, policy=SamplingPolicy(legibility={'probability': 1.}))
+    config = DetectionSamplingConfig(scene_mode={'game': 1})
     metadata, prepared = {}, {}
     scene = sampler.sample_scene(7, config=config, faces=font_faces, sampling_metadata=metadata,
                                  prepared=prepared, capture_enabled=augment)
-    assert metadata['games'][0]['symbol_legibility_enabled'] is True
+    assert metadata['games'][0]['min_flag_size'] == (3, 5)
     assert scene['windows'][0]['content']['appearance']['legibility_capture_scale'] == list(prepared['scene'].actual_scale)
     if not augment:
         assert prepared['scene'].actual_scale == (1., 1.)

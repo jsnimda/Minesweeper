@@ -194,11 +194,10 @@ def generate_sample(task, *, config, faces=None):
                                  cap=resolution_cap(content['rows'], content['columns'], policy=policy.board),
                                  board_policy=policy.board)
             if full_region:
-                apply_board_legibility(appearance, sampled['metadata'])
-            if config.render_mode == 'full_region' and sampled['metadata']['symbol_legibility_enabled']:
                 native_size = _source_size(layout, component, factor, blur, config)
                 captured_size = capture_size(native_size, factor)
-                appearance['legibility_capture_scale'] = [b/a for a, b in zip(native_size, captured_size)]
+                scales = [b/a for a, b in zip(native_size, captured_size, strict=True)]
+                apply_board_legibility(appearance, sampled['metadata'], scales)
             render_options = ({'numeric_component': component, 'capture_resize_factor': factor,
                                'capture_blur': blur} if config.render_mode == 'numeric' else {})
             window = _render_window(layout, component, factor, blur, config)

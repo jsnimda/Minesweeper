@@ -72,13 +72,14 @@ class AppearanceStatistics:
                            for (phase, outcome, unit), group in sorted(self.groups.items())]}
 
 def legibility_categories(sampling, parameters):
-    """Count activation separately from actual enlargement, for new policies only."""
-    if 'symbol_legibility_enabled' not in sampling:
+    """Count enlargement and retain activation statistics for historical records."""
+    if 'symbol_legibility_enabled' not in sampling and 'min_flag_size' not in sampling:
         return {}
     records = (parameters or {}).get('symbol_legibility', {})
     enlarged = {kind: record['multiplier'] > 1 for kind, record in records.items()}
     return {
-        'symbol_legibility_enabled': 'yes' if sampling['symbol_legibility_enabled'] else 'no',
+        **({'symbol_legibility_enabled': 'yes' if sampling['symbol_legibility_enabled'] else 'no'}
+           if 'symbol_legibility_enabled' in sampling else {}),
         'symbol_legibility_enlarged': 'yes' if any(enlarged.values()) else 'no',
         **{f'{kind}_enlarged': 'yes' if value else 'no' for kind, value in enlarged.items()},
         **{f'{kind}_legibility': 'minimum met' if record['minimum_met'] else 'minimum unmet'

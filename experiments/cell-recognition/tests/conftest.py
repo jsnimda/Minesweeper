@@ -19,7 +19,7 @@ from cell_recognition.labels import encode_cell_targets
 
 
 def disabled_legibility_policy():
-    return replace(default_sampling_policy(), legibility=LegibilityPolicy.extended(probability=0.))
+    return replace(default_sampling_policy(), legibility=LegibilityPolicy(min_flag_size=None, min_mine_size=None))
 
 
 @pytest.fixture
@@ -50,8 +50,8 @@ def record_v5():
             "pitch": 20, "pitch_x": 20, "pitch_y": 20, "gap": 2, "cell_size": 18,
             "base_cell_size": 18, "cell_width": 18, "cell_height": 18, "zoom": 1.,
             "symbol_legibility": {"font": {"minimum_glyph_height": 5., "sampled_scale": .72,
-                "effective_scale": .72, "multiplier": 1., "native_dimensions": [6., 9.],
-                "final_dimensions": [6., 9.], "minimum_met": True, "within_safe_extent": True}},
+                "effective_scale": .72, "multiplier": 1., "original_dimensions": [6., 9.], "native_dimensions": [6., 9.],
+                "final_dimensions": [6. * 187 / 180, 9. * 187 / 180], "minimum_met": True, "within_safe_extent": True}},
             "font_family": "Arial", "font_scale": .72, "bold": True,
             "mine_variant": "classic", "digit_palette": ["#012345"] * 8,
         },
@@ -68,13 +68,16 @@ def record_v5():
     sampling = {"games": [{"board": {"branch": "beginner", "rows": 9, "columns": 9, "mine_count": 10,
                                     "aspect_ratio": None, "cell_size": 18},
                            "gameplay_category": "late", "generation_mode": "normal",
-                           "appearance": {"appearance_mode": "mixed"}, "minimum_glyph_height": 5., "symbol_legibility_enabled": False}], "capture": capture}
+                           "appearance": {"appearance_mode": "mixed"}, "minimum_glyph_height": 5., "min_flag_size": None, "min_mine_size": None}], "capture": capture}
     provenance = {"attempt_seed": f"{config.seed}:train:0:0:scene", "requested_scene": scene,
                   "fitted_scene": scene, "resolved_scene": scene | {"layout": [{"index": 0, "cell_size": 18, "content_size": [178, 178]}]},
                   "sampling": sampling, "capture_transform": capture | {"actual_scale": [factor, factor]},
                   "native_size": [178, 178], "final_pitch": [20 * factor, 20 * factor],
                   "pitch_sampling": {"requested_pitch": 20 * factor},
                   "requested_progress": .8, "realized_progress": 1/71}
+    for name in ("fitted_scene", "resolved_scene"):
+        provenance[name] = deepcopy(provenance[name])
+        provenance[name]["windows"][0]["content"]["appearance"]["legibility_capture_scale"] = [factor, factor]
     annotation = build_annotation(SimpleNamespace(size=(187, 187)), {"boards": [board]}, provenance,
                                   split="train", sample_id="000000", config_sha256=digest, attempt=0)
     return json.loads(json.dumps(manifest)), json.loads(json.dumps(annotation))
@@ -113,6 +116,7 @@ def completed_dataset(tmp_path, records):
     opened = [[False] * columns for _ in range(rows)]
     opened[0][0] = True
     params = deepcopy(first["source"]["rendering"]["style_parameters"])
+    params["symbol_legibility"]["font"]["final_dimensions"] = [6. * x_scale, 9. * y_scale]
     board = {
         "board_id": "board-" + "c" * 64, "game_state_id": "state-" + "d" * 64,
         "status": "active", "rows": rows, "columns": columns,
@@ -136,7 +140,7 @@ def completed_dataset(tmp_path, records):
                                     "mine_count": mines, "aspect_ratio": 1.2,
                                     "cell_size": 18},
                            "gameplay_category": "late", "generation_mode": "normal",
-                           "appearance": {"appearance_mode": "mixed"}, "minimum_glyph_height": 5., "symbol_legibility_enabled": False}], "capture": capture}
+                           "appearance": {"appearance_mode": "mixed"}, "minimum_glyph_height": 5., "min_flag_size": None, "min_mine_size": None}], "capture": capture}
     provenance = {"attempt_seed": f"{config.seed}:train:1:0:scene",
                   "requested_scene": scene, "fitted_scene": scene,
                   "resolved_scene": scene | {"layout": [{"index": 0, "cell_size": 18,
@@ -145,6 +149,9 @@ def completed_dataset(tmp_path, records):
                   "native_size": [native_width, native_height], "final_pitch": [20 * x_scale, 20 * y_scale],
                   "pitch_sampling": {"requested_pitch": 20 * factor},
                   "requested_progress": .8, "realized_progress": 1 / (rows * columns - mines)}
+    for name in ("fitted_scene", "resolved_scene"):
+        provenance[name] = deepcopy(provenance[name])
+        provenance[name]["windows"][0]["content"]["appearance"]["legibility_capture_scale"] = [x_scale, y_scale]
     second = build_annotation(SimpleNamespace(size=(width, height)), {"boards": [board]}, provenance,
                               split="train", sample_id="000001", config_sha256=digest, attempt=0)
 

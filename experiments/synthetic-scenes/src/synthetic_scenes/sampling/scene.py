@@ -47,7 +47,7 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
             "gameplay_category": gameplay["category"],
             "generation_mode": gameplay["generation_mode"],
             "appearance": appearance["metadata"],
-            **sample_legibility(policy.legibility, content["seed"]),
+            **sample_legibility(policy.legibility),
         },
     }
 

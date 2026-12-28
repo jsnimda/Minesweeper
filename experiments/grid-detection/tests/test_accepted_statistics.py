@@ -108,12 +108,12 @@ def test_legibility_activation_and_enlargement_counts():
     assert categories['font_enlarged']['counts'] == {'yes': 1, 'no': 1}
 
 
-def test_detection_probability_is_part_of_saved_config():
+def test_detection_minimum_is_part_of_saved_config():
     from grid_detection.dataset.sampling_config import DetectionSamplingConfig
     from grid_detection.dataset.config_identity import saved_fingerprint
     from synthetic_scenes.sampling.policy import SamplingPolicy
     default = DetectionSamplingConfig().to_dict()
-    off = DetectionSamplingConfig(policy=SamplingPolicy(legibility={'probability': 0.})).to_dict()
-    assert default['policy']['legibility']['probability'] == .5
+    off = DetectionSamplingConfig(policy=SamplingPolicy(legibility={'min_flag_size': None})).to_dict()
+    assert default['policy']['legibility']['min_flag_size'] == (3, 5)
     assert 'symbol_legibility_probability' not in default
     assert saved_fingerprint({'sampling_scope': default}, ('sampling_scope',)) != saved_fingerprint({'sampling_scope': off}, ('sampling_scope',))

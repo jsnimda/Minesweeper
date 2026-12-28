@@ -208,19 +208,19 @@ def test_saved_policy_rejects_modified_resolution(record_v5):
 
 def test_legibility_metadata_checked_without_rendering(record_v5):
     manifest, annotation = record_v5
-    manifest['generation_config']['sampling']['legibility']['probability'] = 1.
+    manifest['generation_config']['sampling']['legibility'].update(min_flag_size=[3, 5], min_mine_size=[5, 5])
     manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
     annotation['config_sha256'] = manifest['config_sha256']
     provenance = annotation['provenance']
-    provenance['sampling']['games'][0]['symbol_legibility_enabled'] = True
+    provenance['sampling']['games'][0].update(min_flag_size=[3, 5], min_mine_size=[5, 5])
     scale = provenance['capture_transform']['actual_scale']
     for name in ('fitted_scene', 'resolved_scene'):
-        provenance[name]['windows'][0]['content']['appearance']['legibility_capture_scale'] = scale
+        provenance[name]['windows'][0]['content']['appearance'].update(min_flag_size=[3, 5], min_mine_size=[5, 5])
     params = annotation['source']['rendering']['style_parameters']
     params['symbol_legibility'] = {
         kind: dict(multiplier=1., sampled_scale=params.get(f'{kind}_scale', 1.),
                    effective_scale=params.get(f'{kind}_scale', 1.),
-                   native_dimensions=[6., 6.], final_dimensions=[6.*s for s in scale],
+                   original_dimensions=[6., 6.], native_dimensions=[6., 6.], final_dimensions=[6.*s for s in scale],
                    minimum_dimensions=[3., 5.] if kind != 'mine' else [5., 5.],
                    minimum_met=True, within_safe_extent=True)
         for kind in ('font', 'flag', 'mine')}
@@ -228,7 +228,7 @@ def test_legibility_metadata_checked_without_rendering(record_v5):
     del font['minimum_dimensions']
     font.update(minimum_glyph_height=5., sampled_scale=.72, effective_scale=.72)
     validate_annotation(annotation, manifest=manifest)
-    for key, value in [('minimum_met', False), ('effective_scale', 2.), ('final_dimensions', [1., 1.]), ('multiplier', .5)]:
+    for key, value in [('original_dimensions', [5., 6.]), ('minimum_met', False), ('effective_scale', 2.), ('final_dimensions', [1., 1.]), ('multiplier', .5)]:
         bad = deepcopy(annotation)
         bad['source']['rendering']['style_parameters']['symbol_legibility']['font'][key] = value
         with pytest.raises(ValueError):
@@ -242,7 +242,11 @@ def test_legibility_metadata_checked_without_rendering(record_v5):
 @pytest.mark.parametrize('probability', [0., .5, 1.])
 def test_probability_activation_metadata(record_v5, probability):
     manifest, annotation = record_v5
-    manifest['generation_config']['sampling']['legibility']['probability'] = probability
+    manifest['provenance']['generator_revision'] = 'cell-recognition-board-export-v10'
+    manifest['generation_config']['sampling']['legibility'].update(
+        probability=probability, glyph_requires_symbol_activation=False, min_flag_size=[3, 5], min_mine_size=[5, 5])
+    _historical_legibility(annotation)
+    annotation['provenance']['sampling']['games'][0].update(min_flag_size=[3, 5], min_mine_size=[5, 5])
     manifest['config_sha256'] = config_fingerprint(_Snapshot(manifest['generation_config']))
     annotation['config_sha256'] = manifest['config_sha256']
     sampled = annotation['provenance']['sampling']['games'][0]
@@ -302,7 +306,20 @@ def test_previous_export_remains_readable(record_v5):
     with pytest.raises(ValueError, match="unit scale"):
         validate_annotation(annotation, manifest=manifest)
 
+def _historical_legibility(annotation):
+    provenance = annotation['provenance']
+    sampled = provenance['sampling']['games'][0]
+    del sampled['min_flag_size'], sampled['min_mine_size']
+    sampled['symbol_legibility_enabled'] = False
+    for name in ('fitted_scene', 'resolved_scene'):
+        del provenance[name]['windows'][0]['content']['appearance']['legibility_capture_scale']
+    font = annotation['source']['rendering']['style_parameters']['symbol_legibility']['font']
+    font['final_dimensions'] = font.pop('original_dimensions')
+
+
 def _legacy_gameplay(data, annotation):
+    _historical_legibility(annotation)
+    data['sampling']['legibility'] = dict(probability=0., min_glyph_height=5., glyph_requires_symbol_activation=False)
     del data["gameplay_mode_weights"]
     policy = data["sampling"]["gameplay"]
     normal = {key: policy[key] for key in ("progress_category_weights", "progress_ranges",

@@ -6,19 +6,17 @@ from synthetic_scenes.generation_config import (DEFAULT_SEED, DEFAULT_WORKERS, D
     DEFAULT_PROGRESS, default_image_budget, validate_counts_and_seed, validate_workers_and_attempts,
     validate_generation_png, validate_progress, validate_image_budget)
 from synthetic_scenes.sampling.policy import SamplingPolicy
-from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
 from synthetic_scenes.sampling.policies.board import BoardPolicy
 from synthetic_scenes.sampling.utils import choose, validate_weights
 from synthetic_scenes.sampling.policies.game_ui import GameUIPolicy
 from synthetic_scenes.sampling.policies.capture import CapturePolicy
 
-from .constants import GAMEPLAY_MODE_WEIGHTS, PRESETS, PRESET_SEEDS, SPLITS, SYMBOL_LEGIBILITY_PROBABILITY
+from .constants import GAMEPLAY_MODE_WEIGHTS, PRESETS, PRESET_SEEDS, SPLITS
 
 
 def default_sampling_policy() -> SamplingPolicy:
     """Return the cell dataset's overrides of the shared sampling defaults."""
     return SamplingPolicy(
-        legibility=LegibilityPolicy.extended(probability=SYMBOL_LEGIBILITY_PROBABILITY),
         board=BoardPolicy.extended(target_pitch=True, min_effective_cell_size=None),
         game_ui=GameUIPolicy(game_zoom_weights={1.: 1}),
         capture=CapturePolicy(resize_probability=0., jpeg_quality_weights={None: 1}),

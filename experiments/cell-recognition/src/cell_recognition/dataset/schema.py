@@ -68,7 +68,10 @@ SCHEMA_VERSION = 5
 PREVIOUS_GENERATOR_REVISION = "cell-recognition-board-export-v7"
 SNAPSHOT_GENERATOR_REVISION = "cell-recognition-board-export-v8"
 LEGACY_GENERATOR_REVISION = "cell-recognition-board-export-v9"
-GENERATOR_REVISION = "cell-recognition-board-export-v10"
+ACTIVATION_GENERATOR_REVISION = "cell-recognition-board-export-v10"
+GENERATOR_REVISION = "cell-recognition-board-export-v11"
+MARKER_REVISIONS = (GENERATOR_REVISION, ACTIVATION_GENERATOR_REVISION)
+RESOLUTION_REVISIONS = (*MARKER_REVISIONS, LEGACY_GENERATOR_REVISION)
 EVALUATION_POLICY = "synthetic_board_identity"
 INCOMPLETE_MARKER = "_INCOMPLETE"
 
@@ -164,7 +167,7 @@ def validate_manifest(manifest: dict) -> "SavedGenerationConfig":
             "dataset provenance")
     for name in ("generator_revision", "renderer_revision", "source_revision"):
         _text(provenance[name], name)
-    if provenance["generator_revision"] not in (GENERATOR_REVISION, LEGACY_GENERATOR_REVISION, SNAPSHOT_GENERATOR_REVISION, PREVIOUS_GENERATOR_REVISION):
+    if provenance["generator_revision"] not in (*RESOLUTION_REVISIONS, SNAPSHOT_GENERATOR_REVISION, PREVIOUS_GENERATOR_REVISION):
         raise ValueError('schema 5 requires the current generator revision')
     if type(provenance["environment"]) is not dict or not provenance["environment"]:
         raise ValueError("environment must describe the generation environment")
@@ -395,11 +398,17 @@ def _native_cell_minimum(board):
 
 
 def _validate_resolution(board, legibility):
-    _fields(legibility, "probability min_glyph_height glyph_requires_symbol_activation", "legibility policy",
-            optional=("min_flag_size", "min_mine_size"))
+    historical = "probability" in legibility
+    if historical:
+        _fields(legibility, "probability min_glyph_height glyph_requires_symbol_activation", "legibility policy",
+                optional=("min_flag_size", "min_mine_size"))
+    else:
+        _fields(legibility, "min_glyph_height min_flag_size min_mine_size", "legibility policy")
     if "min_flag_size" in legibility or "min_mine_size" in legibility:
         for key in ("min_flag_size", "min_mine_size"):
             size = legibility.get(key)
+            if size is None and not historical:
+                continue
             if not isinstance(size, (list, tuple)) or len(size) != 2:
                 raise ValueError("Invalid symbol minimum")
             for value in size:
@@ -409,7 +418,7 @@ def _validate_resolution(board, legibility):
         _number(height, "min_glyph_height")
         if height <= 0:
             raise ValueError("Invalid glyph height")
-    if type(legibility["glyph_requires_symbol_activation"]) is not bool:
+    if historical and type(legibility["glyph_requires_symbol_activation"]) is not bool:
         raise ValueError("Invalid glyph activation")
     native, pitch = _native_cell_minimum(board), board["min_target_pitch"]
     _integer(native, "min_native_cell_size", 1)
@@ -499,19 +508,22 @@ class SavedGenerationConfig:
         board = policy['board']
         self.generator_revision = (PREVIOUS_GENERATOR_REVISION if self.historical else
                                    SNAPSHOT_GENERATOR_REVISION if 'resolution' in board else
-                                   LEGACY_GENERATOR_REVISION if legacy else GENERATOR_REVISION)
+                                   LEGACY_GENERATOR_REVISION if legacy else
+                                   ACTIVATION_GENERATOR_REVISION if "probability" in policy.get("legibility", {}) else
+                                   GENERATOR_REVISION)
         if 'resolution_bands' in board:
             raise ValueError("Obsolete resolution policy")
-        if self.generator_revision not in (GENERATOR_REVISION, LEGACY_GENERATOR_REVISION) and any(
+        if self.generator_revision not in RESOLUTION_REVISIONS and any(
                 name in board for name in ('min_native_size', 'min_native_cell_size', 'min_target_pitch', 'native_cell_size_distribution',
                                            'target_pitch_distribution', 'resolution_caps')):
             raise ValueError("Mixed resolution policies")
-        if 'legibility' in policy and self.generator_revision not in (GENERATOR_REVISION, LEGACY_GENERATOR_REVISION):
+        if 'legibility' in policy and self.generator_revision not in RESOLUTION_REVISIONS:
             _fields(policy['legibility'], 'probability', 'legibility policy', optional=('glyph_mode',))
             if policy['legibility'].get('glyph_mode') not in (None, 'safe', 'extended', 'off'):
                 raise ValueError('invalid glyph mode')
         if 'legibility' in policy:
-            _range(policy['legibility']['probability'], (0, 1), 'legibility probability')
+            if self.generator_revision != GENERATOR_REVISION:
+                _range(policy['legibility']['probability'], (0, 1), 'legibility probability')
             if 'enforce_symbol_legibility' in data:
                 raise ValueError('Conflicting legibility policies')
         if any(type(value) is not dict for value in policy.values()):
@@ -563,7 +575,7 @@ class SavedGenerationConfig:
             else:
                 if "pitch_distribution" in data or "cell_size_distribution" in board:
                     raise ValueError("Mixed resolution policies")
-                if self.generator_revision in (GENERATOR_REVISION, LEGACY_GENERATOR_REVISION):
+                if self.generator_revision in RESOLUTION_REVISIONS:
                     _validate_resolution(board, policy["legibility"])
                 else:
                     self._validate_snapshot(board, policy)
@@ -696,7 +708,7 @@ def _validate_provenance(annotation, states, final_pitch, config):
     _integer(p['attempt'], 'attempt')
     random_mode = p['generation_mode'] == 'random'
     current = 'starting_markers' in source
-    if config is not None and current != (config.generator_revision == GENERATOR_REVISION):
+    if config is not None and current != (config.generator_revision in MARKER_REVISIONS):
         raise ValueError('Starting marker annotations disagree with generator revision')
     if current:
         markers = _matrix(source['starting_markers'], bool, 'starting_markers')
@@ -766,35 +778,47 @@ def _validate_provenance(annotation, states, final_pitch, config):
     correction = fitted_appearance.get('legibility_capture_scale')
     legibility = params.get('symbol_legibility')
     saved = config.to_dict() if config is not None else None
-    if saved is not None and 'legibility' in saved['sampling']:
-        probability = saved['sampling']['legibility']['probability']
-        enabled = p['sampling']['games'][0].get('symbol_legibility_enabled')
-        if (type(enabled) is not bool or enabled != (correction is not None)
-                or (probability in (0, 1) and enabled != bool(probability))):
-            raise ValueError('symbol legibility disagrees with saved probability or activation')
-    elif saved is not None and saved.get('enforce_symbol_legibility', False) != (correction is not None):
-        raise ValueError('symbol legibility disagrees with saved policy')
-    glyph_height = fitted_appearance.get('minimum_glyph_height')
     sampled = p['sampling']['games'][0]
-    if 'minimum_glyph_height' in sampled or glyph_height is not None:
-        if 'minimum_glyph_height' not in sampled or sampled['minimum_glyph_height'] != glyph_height:
-            raise ValueError('glyph legibility disagrees with activation')
+    policy = saved['sampling'].get('legibility', {}) if saved is not None else sampled
+    deterministic = (config.generator_revision == GENERATOR_REVISION if config is not None
+                     else 'min_flag_size' in sampled and 'symbol_legibility_enabled' not in sampled)
+    glyph_height = fitted_appearance.get('minimum_glyph_height')
+    if deterministic:
+        if 'symbol_legibility_enabled' in sampled or 'minimum_glyph_height' not in sampled:
+            raise ValueError('Invalid native legibility metadata')
+        expected = policy['min_glyph_height'] if saved is not None else sampled['minimum_glyph_height']
+        if glyph_height != expected or sampled['minimum_glyph_height'] != expected:
+            raise ValueError('glyph legibility disagrees with saved policy')
+        if (correction is not None) != any(sampled.get(key) is not None for key in
+                                           ('minimum_glyph_height', 'min_flag_size', 'min_mine_size')):
+            raise ValueError('legibility scale disagrees with native requirements')
+    else:
         if saved is not None and 'legibility' in saved['sampling']:
-            legibility_policy = saved['sampling']['legibility']
-            if 'min_glyph_height' in legibility_policy:
-                expected = legibility_policy['min_glyph_height']
-                if legibility_policy['glyph_requires_symbol_activation'] and not enabled:
-                    expected = None
-            else:
-                mode = legibility_policy.get('glyph_mode')
-                if mode is None:
-                    mode = 'extended' if correction is not None else 'off'
-                expected = {'safe': 8., 'extended': 5., 'off': None}[mode]
-            if glyph_height != expected:
-                raise ValueError('glyph legibility disagrees with saved policy')
-    elif saved is not None and (config.generator_revision in (GENERATOR_REVISION, LEGACY_GENERATOR_REVISION)
-                                or saved['sampling'].get('legibility', {}).get('glyph_mode') is not None):
-        raise ValueError('missing glyph legibility decision')
+            probability = policy['probability']
+            enabled = sampled.get('symbol_legibility_enabled')
+            if (type(enabled) is not bool or enabled != (correction is not None)
+                    or (probability in (0, 1) and enabled != bool(probability))):
+                raise ValueError('symbol legibility disagrees with saved probability or activation')
+        elif saved is not None and saved.get('enforce_symbol_legibility', False) != (correction is not None):
+            raise ValueError('symbol legibility disagrees with saved policy')
+        if 'minimum_glyph_height' in sampled or glyph_height is not None:
+            if 'minimum_glyph_height' not in sampled or sampled['minimum_glyph_height'] != glyph_height:
+                raise ValueError('glyph legibility disagrees with activation')
+            if saved is not None and 'legibility' in saved['sampling']:
+                if 'min_glyph_height' in policy:
+                    expected = policy['min_glyph_height']
+                    if policy['glyph_requires_symbol_activation'] and not enabled:
+                        expected = None
+                else:
+                    mode = policy.get('glyph_mode')
+                    if mode is None:
+                        mode = 'extended' if correction is not None else 'off'
+                    expected = {'safe': 8., 'extended': 5., 'off': None}[mode]
+                if glyph_height != expected:
+                    raise ValueError('glyph legibility disagrees with saved policy')
+        elif saved is not None and (config.generator_revision in (ACTIVATION_GENERATOR_REVISION, LEGACY_GENERATOR_REVISION)
+                                    or policy.get('glyph_mode') is not None):
+            raise ValueError('missing glyph legibility decision')
     if glyph_height is not None:
         _range(glyph_height, (0., math.inf), 'minimum glyph height')
         if glyph_height <= 0:
@@ -805,23 +829,30 @@ def _validate_provenance(annotation, states, final_pitch, config):
                 or any(not _close(a, b) for a, b in zip(correction, capture['actual_scale'], strict=True))):
             raise ValueError('legibility scale disagrees with capture')
         comparable['windows'][0]['content']['appearance']['legibility_capture_scale'] = correction
-    policy = saved['sampling'].get('legibility', {}) if saved is not None else sampled
     minima = {}
     # Older annotations predate the per-board size fields.
-    if not any(key in sampled or key in fitted_appearance for key in ("min_flag_size", "min_mine_size")):
-        policy = {}
+    has_sizes = any(key in sampled or key in fitted_appearance for key in ("min_flag_size", "min_mine_size"))
     for kind in ('flag', 'mine'):
         key = f'min_{kind}_size'
-        expected = policy.get(key)
-        if sampled.get(key) != expected or fitted_appearance.get(key) != (expected if correction is not None else None):
-            raise ValueError('symbol minimum disagrees with policy or activation')
+        expected = policy.get(key) if deterministic or has_sizes else None
+        if deterministic and key not in sampled:
+            raise ValueError('missing native symbol minimum')
+        for value, target in ((sampled.get(key), expected),
+                              (fitted_appearance.get(key), expected if correction is not None else None)):
+            if value is None and target is None:
+                continue
+            if not isinstance(value, (list, tuple)) or len(value) != 2 or target is None or tuple(value) != tuple(target):
+                raise ValueError('symbol minimum disagrees with policy or activation')
+            for dimension in value:
+                _integer(dimension, key, 1)
         if expected is not None and correction is not None:
-            comparable['windows'][0]['content']['appearance'][key] = expected
+            comparable['windows'][0]['content']['appearance'][key] = fitted_appearance[key]
             minima[kind] = tuple(expected)
     if correction is not None or glyph_height is not None:
         diagnostic_scale = capture['actual_scale'] if correction is not None else (1., 1.)
         _validate_symbol_legibility(legibility, diagnostic_scale, params, glyph_height,
-                                    correction is not None, 'minimum_glyph_height' in sampled, minima)
+                                    correction is not None, 'minimum_glyph_height' in sampled, minima,
+                                    deterministic=deterministic)
     elif legibility is not None:
         raise ValueError('unrequested symbol legibility')
     if comparable != fitted or game['appearance']['cell_size'] > before['appearance']['cell_size']:
@@ -961,14 +992,18 @@ def _validate_provenance(annotation, states, final_pitch, config):
     _matches_policy(p, source, policy, game, before)
 
 
-def _validate_symbol_legibility(record, capture_scale, params, height, symbols, native_policy, minima=None):
+def _validate_symbol_legibility(record, capture_scale, params, height, symbols, native_policy, minima=None, *, deterministic=False):
     # Historical records used a joint native/capture width and height target.
     targets = {}
     if height is not None:
         targets['font'] = None
-    elif symbols and not native_policy:
+    elif symbols and not native_policy and not deterministic:
         targets['font'] = (3., 5.)
-    if symbols:
+    if deterministic:
+        targets.update(minima)
+        if params.get('mine_design') == 'asterisk':
+            targets.pop('mine', None)
+    elif symbols:
         targets['flag'] = (minima or {}).get('flag', (3., 5.))
         # Mirror the renderer's applicability rule for standalone dataset readers.
         # Asterisk mines use the board font. Implicit designs are graphical.
@@ -978,6 +1013,8 @@ def _validate_symbol_legibility(record, capture_scale, params, height, symbols, 
     for kind, target in targets.items():
         item = record[kind]
         minimum_field = 'minimum_glyph_height' if target is None else 'minimum_dimensions'
+        if deterministic:
+            minimum_field += ' original_dimensions'
         _fields(item, 'multiplier sampled_scale effective_scale native_dimensions final_dimensions '
                 'minimum_met within_safe_extent ' + minimum_field, 'symbol legibility record')
         _range(item['multiplier'], (1., math.inf), 'symbol multiplier')
@@ -992,6 +1029,14 @@ def _validate_symbol_legibility(record, capture_scale, params, height, symbols, 
             for value in values:
                 _range(value, (0., math.inf), 'symbol dimension')
         native, final = item['native_dimensions'], item['final_dimensions']
+        if deterministic:
+            original = item['original_dimensions']
+            if not isinstance(original, (list, tuple)) or len(original) != 2:
+                raise ValueError('invalid original dimensions')
+            for value, resolved in zip(original, native, strict=True):
+                _range(value, (0., math.inf), 'original dimension')
+                if not _close(value * item['multiplier'], resolved):
+                    raise ValueError('original dimensions disagree with multiplier')
         scales = capture_scale if kind == 'font' else (min(capture_scale),) * 2
         if any(
                 not _close(a * scale, b) for a, scale, b in zip(native, scales, final, strict=True)):
@@ -1003,8 +1048,13 @@ def _validate_symbol_legibility(record, capture_scale, params, height, symbols, 
         else:
             if tuple(item['minimum_dimensions']) != target:
                 raise ValueError('incorrect symbol minimum')
-            measured = native if minima else [min(a, b) for a, b in zip(native, final, strict=True)]
+            measured = native if deterministic or minima else [min(a, b) for a, b in zip(native, final, strict=True)]
             met = all(a + 1e-7 >= minimum for a, minimum in zip(measured, target, strict=True))
+        if deterministic and item['multiplier'] > 1:
+            already_met = (original[1] >= height if target is None else
+                           all(a >= b for a, b in zip(original, target, strict=True)))
+            if already_met:
+                raise ValueError('unnecessary symbol enlargement')
         if type(item['minimum_met']) is not bool or item['minimum_met'] != met:
             raise ValueError('incorrect symbol minimum status')
         if type(item['within_safe_extent']) is not bool or (item['multiplier'] > 1 and not item['within_safe_extent']):
