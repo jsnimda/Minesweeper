@@ -160,3 +160,22 @@ def numeric_render_window(layout, component, *, resize_factor=1., blur=0.):
     dx, dy = .2 * (x1 - x0) + halo, .2 * (y1 - y0) + halo
     return (max(0, math.floor(x0 - dx)), max(0, math.floor(y0 - dy)),
             min(width, math.ceil(x1 + dx)), min(height, math.ceil(y1 + dy)))
+
+
+CROSS_CAP_EXTENSIONS = {"flat": 1 / math.sqrt(2), "round": 1, "square": math.sqrt(2)}
+
+
+def validate_cross_minimum(minimum):
+    if type(minimum) not in (float, int) or not 0 <= minimum <= 8:
+        raise ValueError("Invalid minimum cross stroke width")
+
+
+def validate_cross(span, thickness, cap, minimum):
+    """Check the largest relative footprint, attained at the 8 px native minimum."""
+    if any(type(value) not in (int, float) or not 0 < value <= 1 for value in (span, thickness)):
+        raise ValueError("Cross span and thickness must be finite and in (0, 1]")
+    validate_cross_minimum(minimum)
+    if cap not in CROSS_CAP_EXTENSIONS:
+        raise ValueError("Invalid cross cap")
+    if span + CROSS_CAP_EXTENSIONS[cap] * max(thickness, minimum / 8) > 1:
+        raise ValueError("Cross exceeds the cell")

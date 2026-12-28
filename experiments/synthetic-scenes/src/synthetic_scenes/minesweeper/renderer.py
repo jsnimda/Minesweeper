@@ -9,7 +9,7 @@ from ..image_conversion import image_to_pillow
 from .board import CellState, get_visible_cells
 from . import defaults
 from .validation import validate_digit_palette, validate_style, validate_surface_options, validate_symbols
-from .geometry import cell_gap, effective_cell_size, measure_grid
+from .geometry import cell_gap, effective_cell_size, measure_grid, validate_cross
 from .drawing import font_for, font_text, line, rect
 from .digit_palettes import builtin_digit_palette
 from .palette import BoardPalette
@@ -81,19 +81,20 @@ def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
     elif state in (CellState.MINE, CellState.EXPLODED_MINE, CellState.WRONG_FLAG):
         _draw_resolved_mine(canvas, x, y, size, **resolved["mine"])
         if state == CellState.WRONG_FLAG:
-            _draw_wrong_flag(canvas, x, y, size, symbols.get('wrong_flag_cross', defaults.WRONG_FLAG_CROSS))
+            _draw_wrong_flag(canvas, x, y, size, symbols.get('wrong_flag_cross', defaults.WRONG_FLAG_CROSS),
+                             **resolved.get("wrong_flag", {}))
 
 
 def draw_cross(canvas, x, y, size, ink, *, starting=False, span=None, thickness=None,
                cap=skia.Paint.kRound_Cap):
     """Span is the centerline projection on either axis, in cell units."""
     if thickness is None:
-        thickness = max(1, size*.14) if starting else size*.065
-    if span is None and not starting:
+        thickness = max(1, size*defaults.STARTING_MARKER_THICKNESS) if starting else size*defaults.WRONG_FLAG_THICKNESS
+    if span in (None, defaults.WRONG_FLAG_SPAN) and not starting:
         left, right = x + .2*size, x + .8*size
         top, bottom = y + .2*size, y + .8*size
     else:
-        offset = size * (.23 if span is None else span/2)
+        offset = size * ((defaults.STARTING_MARKER_SPAN if span is None else span) / 2)
         cx, cy = x + size/2, y + size/2
         left, right = cx-offset, cx+offset
         top, bottom = cy-offset, cy+offset
@@ -102,8 +103,8 @@ def draw_cross(canvas, x, y, size, ink, *, starting=False, span=None, thickness=
     line(canvas, (right, top), (left, bottom), ink, thickness, **options)
 
 
-def _draw_wrong_flag(canvas, x, y, size, ink):
-    draw_cross(canvas, x, y, size, ink)
+def _draw_wrong_flag(canvas, x, y, size, ink, **options):
+    draw_cross(canvas, x, y, size, ink, **options)
 
 
 def _axis_edges(count, pitch, gap):
@@ -207,6 +208,13 @@ def render_board(
     mine_rotation=defaults.MINE_ROTATION,
     mine_dx=defaults.MINE_DX,
     mine_dy=defaults.MINE_DY,
+    starting_marker_span=defaults.STARTING_MARKER_SPAN,
+    starting_marker_thickness=defaults.STARTING_MARKER_THICKNESS,
+    starting_marker_cap="round",
+    wrong_flag_span=defaults.WRONG_FLAG_SPAN,
+    wrong_flag_thickness=defaults.WRONG_FLAG_THICKNESS,
+    wrong_flag_cap="round",
+    min_cross_stroke_width=0.0,
     cell_details=True,
     native=False,
     visible_cells=None,
@@ -348,7 +356,21 @@ def render_board(
     mine_resolution = resolve_mine(
         style, mine_variant, body=symbol_colors.get("mine_body"), design=mine_design,
     )
+
+    def cross_options(span, thickness, cap, minimum):
+        validate_cross(span, thickness, cap, minimum)
+        return {
+            "span": span,
+            "thickness": max(size * thickness, minimum),
+            "cap": {"round": skia.Paint.kRound_Cap, "flat": skia.Paint.kButt_Cap,
+                    "square": skia.Paint.kSquare_Cap}[cap],
+        }
+
+    starting_options = cross_options(starting_marker_span, starting_marker_thickness,
+                                     starting_marker_cap, max(1.0, min_cross_stroke_width))
     resolved_symbols = {
+        "wrong_flag": cross_options(wrong_flag_span, wrong_flag_thickness,
+                                    wrong_flag_cap, min_cross_stroke_width),
         "flag": {
             **flag_resolution,
             **{key: value for key, value in flag_options.items() if key not in ("design", "base")},
@@ -407,7 +429,7 @@ def render_board(
     def draw_content(row, col, state):
         if starting_markers[row, col]:
             ink = symbol_colors.get("starting_marker", defaults.STARTING_MARKER)
-            draw_cross(canvas, col*pitch, row*pitch, size, ink, starting=True)
+            draw_cross(canvas, col*pitch, row*pitch, size, ink, starting=True, **starting_options)
             return
         mine_under_flag = bool(mine_under_flags[row, col])
         _draw_content(
@@ -509,6 +531,15 @@ def render_board(
         'digit_palette': list(digit_colors),
         'mine_variant': (mine_variant if style != 'windows7' or mine_design is None else
                          'flower' if mine_resolution['design'] == 'flower' else 'classic'),
+        "starting_marker_span": starting_marker_span,
+        "starting_marker_thickness": starting_marker_thickness,
+        "starting_marker_cap": starting_marker_cap,
+        "starting_marker_stroke_width": starting_options["thickness"],
+        "wrong_flag_span": wrong_flag_span,
+        "wrong_flag_thickness": wrong_flag_thickness,
+        "wrong_flag_cap": wrong_flag_cap,
+        "wrong_flag_stroke_width": resolved_symbols["wrong_flag"]["thickness"],
+        "min_cross_stroke_width": min_cross_stroke_width,
         **symbol_parameters,
     }
     if legibility:

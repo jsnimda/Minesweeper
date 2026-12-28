@@ -3,6 +3,7 @@
 from random import Random
 
 from synthetic_scenes.sampling.appearance.color import sample_color_palette
+from synthetic_scenes.sampling.appearance.cross import sample_crosses
 from synthetic_scenes.sampling.appearance.flag import sample_flag
 from synthetic_scenes.sampling.appearance.font import sample_font
 from synthetic_scenes.sampling.appearance.mine import sample_mine
@@ -38,6 +39,12 @@ def sample_appearance(rng: Random, *, split, faces=None, policy: AppearancePolic
     metadata = {"appearance_mode": mode, "color_mode": None, "colorfulness": None}
     if mode == "mixed":
         appearance.update(sample_surface(rng, style=style, mode=mode, policy=policy.surface))
+        # Derive a separate stream before palette sampling consumes a variable
+        # number of draws. Preserve the existing stream for other appearance fields.
+        cross_rng = Random()
+        cross_rng.setstate(rng.getstate())
+        cross_rng.seed(cross_rng.getrandbits(128))
+        appearance.update(sample_crosses(cross_rng, policy=policy.cross))
         color_mode = choose(rng, policy.color.color_mode_weights)
         palette = sample_color_palette(rng=rng, style=style, mode=color_mode, policy=policy.color)
         colors = palette.colors

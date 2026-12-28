@@ -4,6 +4,7 @@ from copy import deepcopy
 from dataclasses import dataclass, field
 
 from synthetic_scenes.sampling.policies.appearance.color import ColorPolicy
+from synthetic_scenes.sampling.policies.appearance.cross import CrossPolicy
 from synthetic_scenes.sampling.policies.appearance.font import FontPolicy
 from synthetic_scenes.sampling.policies.appearance.flag import FlagPolicy
 from synthetic_scenes.sampling.policies.appearance.mine import MinePolicy
@@ -21,6 +22,7 @@ class AppearancePolicy:
     flag: FlagPolicy = field(default_factory=FlagPolicy)
     mine: MinePolicy = field(default_factory=MinePolicy)
     padding: PaddingPolicy = field(default_factory=PaddingPolicy)
+    cross: CrossPolicy = field(default_factory=CrossPolicy)
 
     @classmethod
     def safe(cls):
@@ -35,7 +37,7 @@ class AppearancePolicy:
 
     def __post_init__(self):
         for name, cls in (("style", StylePolicy), ("surface", SurfacePolicy), ("color", ColorPolicy), ("font", FontPolicy),
-                          ("flag", FlagPolicy), ("mine", MinePolicy), ("padding", PaddingPolicy)):
+                          ("flag", FlagPolicy), ("mine", MinePolicy), ("padding", PaddingPolicy), ("cross", CrossPolicy)):
             value = getattr(self, name)
             if isinstance(value, Mapping):
                 value = cls(**value)

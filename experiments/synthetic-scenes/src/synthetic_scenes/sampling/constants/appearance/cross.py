@@ -1,0 +1,9 @@
+"""Shared mixed-appearance cross geometry in cell units."""
+
+STARTING_MARKER_SPAN_RANGE = (0.40, 0.60)
+STARTING_MARKER_THICKNESS_RANGE = (0.10, 0.16)
+WRONG_FLAG_SPAN_RANGE = (0.55, 0.75)
+WRONG_FLAG_THICKNESS_RANGE = (0.08, 0.12)
+
+CROSS_CAP_WEIGHTS = {"round": 60, "flat": 40}
+MIN_CROSS_STROKE_WIDTH = 1.0

@@ -8,7 +8,7 @@ from typing import Annotated, Literal, NotRequired, TypedDict
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictFloat, StrictInt, StrictStr, ValidationInfo, field_validator, model_validator
 
 from .minesweeper import defaults
-from .minesweeper.geometry import validate_region_padding_scale, validate_zoom
+from .minesweeper.geometry import validate_cross, validate_region_padding_scale, validate_zoom
 from .minesweeper.palette import BoardPalette, RGB
 from .minesweeper.font_defaults import resolve_font_defaults
 from .minesweeper.validation import validate_digit_palette, validate_style, validate_symbol_compatibility
@@ -145,6 +145,14 @@ class GameAppearance(SceneModel):
     flat_border_ratio: Annotated[StrictFloat, Field(gt=0, lt=1, allow_inf_nan=False)] = defaults.FLAT_BORDER_RATIO
     rounded_gap_ratio: Annotated[StrictFloat, Field(gt=0, le=1, allow_inf_nan=False)] = defaults.ROUNDED_GAP_RATIO
     rounded_radius_ratio: Annotated[StrictFloat, Field(gt=0, le=.5, allow_inf_nan=False)] = defaults.ROUNDED_RADIUS_RATIO
+    starting_marker_span: StrictFloat = defaults.STARTING_MARKER_SPAN
+    starting_marker_thickness: StrictFloat = defaults.STARTING_MARKER_THICKNESS
+    starting_marker_cap: Literal["round", "flat", "square"] = "round"
+    wrong_flag_span: StrictFloat = defaults.WRONG_FLAG_SPAN
+    wrong_flag_thickness: StrictFloat = defaults.WRONG_FLAG_THICKNESS
+    wrong_flag_cap: Literal["round", "flat", "square"] = "round"
+    min_cross_stroke_width: StrictFloat = 0.0
+
     mine_variant: Literal['classic', 'flower'] = defaults.MINE_VARIANT
 
     flag_design: Literal["classic", "triangular", "rectangular", "swallowtail", "waving", "google"] | None = None
@@ -165,6 +173,15 @@ class GameAppearance(SceneModel):
     mine_rotation: Annotated[StrictFloat, Field(allow_inf_nan=False)] = defaults.MINE_ROTATION
     mine_dx: Annotated[StrictFloat, Field(allow_inf_nan=False)] = defaults.MINE_DX
     mine_dy: Annotated[StrictFloat, Field(allow_inf_nan=False)] = defaults.MINE_DY
+
+    @model_validator(mode="after")
+    def check_crosses(self):
+        validate_cross(self.starting_marker_span, self.starting_marker_thickness,
+                       self.starting_marker_cap, max(1.0, self.min_cross_stroke_width))
+        validate_cross(self.wrong_flag_span, self.wrong_flag_thickness,
+                       self.wrong_flag_cap, self.min_cross_stroke_width)
+        return self
+
 
     @model_validator(mode='before')
     @classmethod

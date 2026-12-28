@@ -151,7 +151,7 @@ def test_named_appearance_ownership_and_serialization(factory):
     assert policy.style.appearance_mode_weights == {"default": 20, "mixed": 80}
     assert policy.color == (default.color.safe() if safe else default.color.extended())
     assert policy.font == (default.font.safe() if safe else default.font.extended())
-    for name in ("surface", "flag", "mine", "padding"):
+    for name in ("surface", "flag", "mine", "padding", "cross"):
         assert getattr(policy, name) == getattr(default, name)
     assert AppearancePolicy(**json.loads(json.dumps(asdict(policy)))) == policy
     policy.style.board_style_weights.clear()
@@ -183,3 +183,140 @@ def test_safe_resolved_typography(style, mode, palette_stub):
     assert resolved.font_family in faces
     assert 0.60 <= resolved.font_scale <= 0.80
     assert (resolved.font_sx, resolved.font_sy, resolved.font_dx, resolved.font_dy) == (1.0, 1.0, 0.0, 0.0)
+
+
+def test_cross_sampling_audit():
+    from collections import Counter
+    from synthetic_scenes.sampling.appearance.cross import sample_crosses
+
+    policy = AppearancePolicy.safe().cross
+    assert policy == AppearancePolicy.extended().cross
+    assert policy.cross_cap_weights == {"round": 60, "flat": 40}
+    rng = Random(42)
+    samples = [sample_crosses(rng, policy=policy) for _ in range(20000)]
+    for role in ("starting_marker", "wrong_flag"):
+        counts = Counter(row[role + "_cap"] for row in samples)
+        print(role, counts)
+        assert set(counts) == set(policy.cross_cap_weights)
+        for cap, weight in policy.cross_cap_weights.items():
+            assert counts[cap] / len(samples) == pytest.approx(weight / 100, abs=.015)
+        for parameter in ("span", "thickness"):
+            key = f"{role}_{parameter}"
+            low, high = getattr(policy, key + "_range")
+            values = [row[key] for row in samples]
+            print(key, min(values), max(values))
+            assert low <= min(values) <= max(values) <= high
+            assert sum(values) / len(values) == pytest.approx((low + high) / 2, abs=.001)
+    assert any(row["starting_marker_cap"] != row["wrong_flag_cap"] for row in samples)
+    assert samples[0] == sample_crosses(Random(42), policy=policy)
+    assert samples[0]["min_cross_stroke_width"] == 1
+    appearance = GameAppearance(**samples[0])
+    assert GameAppearance.model_validate_json(appearance.model_dump_json()) == appearance
+
+
+@pytest.mark.parametrize("fields", [
+    {"starting_marker_span": float("nan")}, {"wrong_flag_thickness": float("inf")},
+    {"wrong_flag_cap": "butt"}, {"min_cross_stroke_width": -1},
+    {"wrong_flag_span": .84, "wrong_flag_cap": "square", "min_cross_stroke_width": 1},
+])
+def test_invalid_cross_geometry(fields):
+    with pytest.raises(ValueError):
+        GameAppearance(**fields)
+
+
+@pytest.mark.parametrize("fields", [
+    {"starting_marker_span_range": (.6, .4)}, {"wrong_flag_thickness_range": (0, .1)},
+    {"cross_cap_weights": {"butt": 1}}, {"wrong_flag_span_range": (.6, .9)},
+    {"min_cross_stroke_width": float("inf")}, {"min_cross_stroke_width": -1},
+    {"min_cross_stroke_width": 0, "starting_marker_span_range": (.90, .90),
+     "starting_marker_thickness_range": (.05, .05), "cross_cap_weights": {"round": 1}},
+])
+def test_invalid_cross_policy(fields):
+    with pytest.raises(ValueError):
+        AppearancePolicy(cross=fields)
+
+
+def test_custom_square_caps_and_wrong_flag_minimum():
+    from synthetic_scenes.sampling.appearance.cross import sample_crosses
+
+    policy = AppearancePolicy(cross={
+        "cross_cap_weights": {"square": 1}, "min_cross_stroke_width": 0,
+        "wrong_flag_span_range": (.90, .90), "wrong_flag_thickness_range": (.05, .05),
+    }).cross
+    appearance = GameAppearance(**sample_crosses(Random(42), policy=policy))
+    assert appearance.starting_marker_cap == appearance.wrong_flag_cap == "square"
+
+
+def test_cross_extremes():
+    from itertools import product
+    import skia
+    from synthetic_scenes.minesweeper import renderer
+
+    policy = AppearancePolicy.safe().cross
+    for role in ("starting_marker", "wrong_flag"):
+        for span, thickness, cap, size in product(
+            getattr(policy, role + "_span_range"), getattr(policy, role + "_thickness_range"),
+            ("round", "flat", "square"), (8, 10, 12, 16, 24, 32, 48, 64),
+        ):
+            options = {role + "_span": span, role + "_thickness": thickness, role + "_cap": cap,
+                       "min_cross_stroke_width": 1.0}
+            GameAppearance(**options)
+            surface = skia.Surface(size + 4, size + 4)
+            canvas = surface.getCanvas()
+            canvas.clear(skia.ColorTRANSPARENT)
+            renderer.draw_cross(canvas, 2, 2, size, "#ff0000", span=span,
+                                thickness=max(1, size * thickness),
+                                cap={"flat": skia.Paint.kButt_Cap, "round": skia.Paint.kRound_Cap,
+                                     "square": skia.Paint.kSquare_Cap}[cap])
+            pixels = surface.makeImageSnapshot().toarray()
+            assert not pixels[:2].any() and not pixels[-2:].any()
+            assert not pixels[:, :2].any() and not pixels[:, -2:].any()
+
+
+def test_board_crosses_and_defaults(monkeypatch):
+    from synthetic_scenes.minesweeper import renderer
+
+    calls = []
+    original = renderer.draw_cross
+
+    def record(*args, **kwargs):
+        calls.append(kwargs)
+        original(*args, **kwargs)
+
+    monkeypatch.setattr(renderer, "draw_cross", record)
+    hidden, wrong = renderer.CellState.HIDDEN, renderer.CellState.WRONG_FLAG
+    board = dict(visible_cells=[[hidden, hidden, wrong, wrong]],
+                 starting_markers=[[True, True, False, False]], cell_size=8, mine_design="asterisk")
+    default, _ = renderer.render_board(None, **board)
+    assert calls[0] == calls[1] and calls[2] == calls[3]
+    assert calls[0]["span"] == .46 and calls[0]["thickness"] == 1.12
+    assert calls[2]["span"] == .60 and calls[2]["thickness"] == .52
+    calls.clear()
+    mixed, metadata = renderer.render_board(None, **board, starting_marker_span=.4, starting_marker_thickness=.1,
+                                     wrong_flag_span=.75, wrong_flag_thickness=.08,
+                                     wrong_flag_cap="flat", min_cross_stroke_width=1.)
+    assert calls[0] == calls[1] and calls[2] == calls[3]
+    assert calls[0]["thickness"] == calls[2]["thickness"] == 1
+    assert calls[0]["cap"] != calls[2]["cap"]
+    parameters = metadata["style_parameters"]
+    assert parameters["wrong_flag_stroke_width"] == parameters["starting_marker_stroke_width"] == 1
+    assert parameters["wrong_flag_cap"] == "flat"
+    assert mixed.tobytes() != default.tobytes()
+
+
+def test_crosses_independent_of_color_draws(palette_stub, monkeypatch):
+    policy = policy_for("classic", "mixed", font={"font_category_weights": {"sans_serif": 1}})
+    options = dict(split="train", policy=policy, faces=faces_for("training"))
+    first = sampler.sample_appearance(Random(42), **options)["appearance"]
+    palette = sampler.sample_color_palette
+
+    def extra_draws(**kwargs):
+        kwargs["rng"].random()
+        return palette(**kwargs)
+
+    monkeypatch.setattr(sampler, "sample_color_palette", extra_draws)
+    second = sampler.sample_appearance(Random(42), **options)["appearance"]
+    for role in ("starting_marker", "wrong_flag"):
+        for parameter in ("span", "thickness", "cap"):
+            key = f"{role}_{parameter}"
+            assert first[key] == second[key]
