@@ -25,7 +25,8 @@ class BoardPolicy:
     mine_density_range: tuple = defaults.MINE_DENSITY_RANGE
     use_standard_mine_counts: bool = True
     target_pitch: bool = False
-    min_native_size: int = defaults.MIN_NATIVE_SIZE
+    # Rendered cell body in pixels before capture transformations.
+    min_native_cell_size: int = defaults.MIN_NATIVE_CELL_SIZE
     min_target_pitch: float = defaults.SAFE_MIN_TARGET_PITCH
     native_cell_size_distribution: dict = field(default_factory=lambda: dict(defaults.NATIVE_CELL_SIZE_DISTRIBUTION))
     target_pitch_distribution: dict = field(default_factory=lambda: dict(defaults.TARGET_PITCH_DISTRIBUTION))
@@ -95,8 +96,8 @@ class BoardPolicy:
         self._validate_resolution()
 
     def _validate_resolution(self):
-        if type(self.min_native_size) is not int or self.min_native_size < 1:
-            raise ValueError("Invalid min_native_size")
+        if type(self.min_native_cell_size) is not int or self.min_native_cell_size < 1:
+            raise ValueError("Invalid min_native_cell_size")
         pitch = self.min_target_pitch
         if type(pitch) not in (int, float) or not 0 < pitch < math.inf:
             raise ValueError("Invalid min_target_pitch")
@@ -106,7 +107,7 @@ class BoardPolicy:
         if any(type(cap) is not int or cap < 1 for cap in caps.values()):
             raise ValueError("Invalid resolution cap")
         object.__setattr__(self, "resolution_caps", dict(caps))
-        for name, minimum in (("native_cell_size_distribution", self.min_native_size),
+        for name, minimum in (("native_cell_size_distribution", self.min_native_cell_size),
                               ("target_pitch_distribution", pitch)):
             weights = getattr(self, name)
             if not isinstance(weights, dict):
@@ -135,7 +136,7 @@ class BoardPolicy:
     def from_dict(cls, data):
         data = deepcopy(data)
         for name in ("board_dimension_distribution", "min_effective_cell_size", "use_standard_mine_counts",
-                     "target_pitch", "min_native_size", "min_target_pitch", "resolution_caps",
+                     "target_pitch", "min_native_cell_size", "min_target_pitch", "resolution_caps",
                      "native_cell_size_distribution", "target_pitch_distribution"):
             if name not in data:
                 raise ValueError(f"Incomplete board policy: missing {name}")

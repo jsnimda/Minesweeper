@@ -404,7 +404,7 @@ def _export(root, train, val, test, seed, workers, png_compression, *, png_encod
                   'display_scale_policy': 'conditional_by_resolution', 'themes': deepcopy(THEMES),
                   'procedural_wallpaper_subtype_weights': deepcopy(PROCEDURAL_SUBTYPE_WEIGHTS),
                   'capture_augmentation': sampling.policy.capture.to_dict(),
-                  'standalone_minimum_cell_size': sampling.policy.board.min_native_size,
+                  'standalone_minimum_cell_size': sampling.policy.board.min_native_cell_size,
                   'negative_scene_policy': 'desktop game_count zero'},
               'provenance': provenance,
               'status': 'incomplete'}

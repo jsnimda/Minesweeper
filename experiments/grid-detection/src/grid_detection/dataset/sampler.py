@@ -46,7 +46,7 @@ def sample_scene(seed=42, *, sampling_metadata=None, config=None, split='train',
         sampling_metadata['attempt'].update(game_count=len(games), boards=[
             {'rows': g['rows'], 'columns': g['columns'], 'appearance': deepcopy(g['appearance'])}
             for g in games])
-    minimum = config.policy.board.min_native_size
+    minimum = config.policy.board.min_native_cell_size
     if prepared is not None:
         prepared['request'] = request
     result = prepare_scene(request, capture_parameters=sampled['capture'],

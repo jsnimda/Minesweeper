@@ -92,12 +92,12 @@ def resolution_cap(rows, columns, *, policy=None):
     raise ValueError("Board dimension falls between resolution categories")
 
 
-def sample_native_size(rng, cap, *, policy, lower=None, upper=None):
+def sample_native_cell_size(rng, cap, *, policy, lower=None, upper=None):
     """Filter integer bands before drawing, including any zoom feasibility limits."""
-    lower = policy.min_native_size if lower is None else lower
+    lower = policy.min_native_cell_size if lower is None else lower
     upper = cap if upper is None else upper
     eligible = {}
-    bands = eligible_bands(policy.native_cell_size_distribution, policy.min_native_size, cap)
+    bands = eligible_bands(policy.native_cell_size_distribution, policy.min_native_cell_size, cap)
     for (lo, hi), weight in bands.items():
         first = max(lo, lower)
         last = min(hi if hi == cap else hi - 1, upper)
@@ -111,7 +111,7 @@ def sample_native_size(rng, cap, *, policy, lower=None, upper=None):
 
 def sample_cell_size(rng, *, policy: BoardPolicy, rows, columns):
     cap = resolution_cap(rows, columns, policy=policy)
-    return {"cell_size": sample_native_size(rng, cap, policy=policy)}
+    return {"cell_size": sample_native_cell_size(rng, cap, policy=policy)}
 
 
 def sample_target_pitch(rng, *, policy, rows, columns):

@@ -15,6 +15,13 @@ from .loader import NumericDataset
 def _read_configuration(data):
     """Translate legacy numeric metadata only for read-only dataset verification."""
     sampling = data["sampling"]
+    if "min_native_size" in sampling["board"]:
+        data = deepcopy(data)
+        board = data["sampling"]["board"]
+        if "min_native_cell_size" in board or "resolution" in board:
+            raise ValueError("Conflicting native cell size minima")
+        board["min_native_cell_size"] = board.pop("min_native_size")
+        return GenerationConfig.from_dict(data)
     if "resolution" not in sampling["board"]:
         return GenerationConfig.from_dict(data)
 
@@ -27,7 +34,7 @@ def _read_configuration(data):
     if (board["target_pitch"] or len(limits) != len(snapshot["caps"])
             or set(limits) != {item["range"][1] for item in categories.values()}):
         raise ValueError("Incompatible historical numeric resolution policy")
-    board.update(min_native_size=snapshot["native_minimum"],
+    board.update(min_native_cell_size=snapshot["native_minimum"],
                  min_target_pitch=snapshot["target_minimum"]["safe"],
                  native_cell_size_distribution=[[band, 1] for band in snapshot["bands"]
                                                 if band[0] >= snapshot["native_minimum"]],

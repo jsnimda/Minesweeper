@@ -7,7 +7,7 @@ from synthetic_scenes.sampling.desktop import sample_desktop
 from synthetic_scenes.sampling.game_ui import sample_game_zoom
 from synthetic_scenes.sampling.gameplay import sample_gameplay
 from synthetic_scenes.sampling.policy import SamplingPolicy
-from synthetic_scenes.sampling.legibility import sample_legibility, ensure_native_size
+from synthetic_scenes.sampling.legibility import sample_legibility, ensure_native_cell_size
 
 
 def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, faces=None,
@@ -52,7 +52,7 @@ def sample_game_content(rng, *, policy: SamplingPolicy, board_count, split, face
         },
     }
 
-    ensure_native_size(content, result["metadata"], rng=rng, board_policy=policy.board, display_scale=display_scale)
+    ensure_native_cell_size(content, result["metadata"], rng=rng, board_policy=policy.board, display_scale=display_scale)
     return result
 
 

@@ -30,12 +30,12 @@ def apply_scene_legibility(scene, metadata, capture_scale):
             game["appearance"]["legibility_capture_scale"] = list(capture_scale)
 
 
-def ensure_native_size(game, sampled, *, rng, board_policy=None, display_scale=1.):
+def ensure_native_cell_size(game, sampled, *, rng, board_policy=None, display_scale=1.):
     """Keep the sampled appearance and try larger logical sizes within the native cap."""
     from synthetic_scenes.minesweeper.geometry import drawing_scale, effective_cell_size
     from synthetic_scenes.minesweeper.renderer import glyph_diagnostics
     from synthetic_scenes.source_rejection import SourceRejected
-    from .board import resolution_cap, sample_native_size
+    from .board import resolution_cap, sample_native_cell_size
     from .policies.board import BoardPolicy
 
     if board_policy is None:
@@ -48,19 +48,19 @@ def ensure_native_size(game, sampled, *, rng, board_policy=None, display_scale=1
     initial = appearance["cell_size"]
     attempts = 0
     # Apply zoom and display scaling before checking the native body.
-    candidates = [n for n in range(board_policy.min_native_size, cap + 1)
-                  if board_policy.min_native_size <= effective_cell_size(n, zoom) <= cap]
+    candidates = [n for n in range(board_policy.min_native_cell_size, cap + 1)
+                  if board_policy.min_native_cell_size <= effective_cell_size(n, zoom) <= cap]
     start = initial
     if candidates and initial not in candidates:
-        start = sample_native_size(rng, cap, policy=board_policy, lower=candidates[0], upper=candidates[-1])
+        start = sample_native_cell_size(rng, cap, policy=board_policy, lower=candidates[0], upper=candidates[-1])
     for logical in candidates:
         if logical < start:
             continue
-        size = effective_cell_size(logical, zoom)
+        native_cell_size = effective_cell_size(logical, zoom)
         if minimum is not None:
             attempts += 1
             try:
-                diagnostic = glyph_diagnostics(appearance, size, minimum)
+                diagnostic = glyph_diagnostics(appearance, native_cell_size, minimum)
             except ValueError as exc:
                 if not str(exc).startswith(("No outline for required glyph", "Invalid outline bounds")):
                     raise
@@ -70,11 +70,11 @@ def ensure_native_size(game, sampled, *, rng, board_policy=None, display_scale=1
             if not diagnostic["minimum_met"]:
                 continue
         appearance["cell_size"] = logical
-        sampled["native_size_adjustment"] = {"initial": initial, "glyph_checks": attempts}
+        sampled["native_cell_size_adjustment"] = {"initial": initial, "glyph_checks": attempts}
         if start != initial:
-            sampled["native_size_adjustment"]["zoom_adjusted"] = start
+            sampled["native_cell_size_adjustment"]["zoom_adjusted"] = start
         return
-    error = SourceRejected(f"No feasible native size from {initial} to {cap} for glyph height {minimum}",
+    error = SourceRejected(f"No feasible native cell size from {initial} to {cap} for glyph height {minimum}",
                            reason="native_legibility")
     error.glyph_checks = attempts
     raise error
@@ -89,9 +89,9 @@ def validate_fitted_size(appearance, logical, minimum, *, cap, board_policy=None
     if board_policy is None:
         board_policy = BoardPolicy()
 
-    size = effective_cell_size(logical, drawing_scale(appearance.get("zoom", 1.), display_scale))
-    if not board_policy.min_native_size <= size <= cap:
-        raise SourceRejected(f"Fitted native body {size}px outside {board_policy.min_native_size}–{cap}px",
+    native_cell_size = effective_cell_size(logical, drawing_scale(appearance.get("zoom", 1.), display_scale))
+    if not board_policy.min_native_cell_size <= native_cell_size <= cap:
+        raise SourceRejected(f"Fitted native body {native_cell_size}px outside {board_policy.min_native_cell_size}–{cap}px",
                              reason="native_legibility")
-    if minimum is not None and not glyph_diagnostics(appearance, size, minimum)["minimum_met"]:
+    if minimum is not None and not glyph_diagnostics(appearance, native_cell_size, minimum)["minimum_met"]:
         raise SourceRejected("Fitted native glyph height below minimum", reason="native_legibility")

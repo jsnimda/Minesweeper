@@ -8,7 +8,7 @@ import pytest
 from synthetic_scenes.sampling.board import resolution_cap, sample_cell_size, sample_target_pitch
 from synthetic_scenes.sampling.constants.board import NATIVE_CELL_SIZE_DISTRIBUTION, TARGET_PITCH_DISTRIBUTION
 from synthetic_scenes.sampling.policy import SamplingPolicy
-from synthetic_scenes.sampling.legibility import ensure_native_size
+from synthetic_scenes.sampling.legibility import ensure_native_cell_size
 from synthetic_scenes.source_rejection import SourceRejected
 
 
@@ -52,12 +52,12 @@ def test_glyph_retry_preserves_appearance(monkeypatch):
     game = dict(rows=70, columns=8, appearance=appearance)
     sampled = dict(minimum_glyph_height=8.)
     monkeypatch.setattr(renderer, "glyph_diagnostics", lambda a, size, h: {"minimum_met": size >= 15})
-    ensure_native_size(game, sampled, rng=Random(42))
+    ensure_native_cell_size(game, sampled, rng=Random(42))
     assert appearance == dict(cell_size=15, zoom=1., font_family="face", bold=True)
-    assert sampled["native_size_adjustment"]["glyph_checks"] == 6
+    assert sampled["native_cell_size_adjustment"]["glyph_checks"] == 6
     monkeypatch.setattr(renderer, "glyph_diagnostics", lambda *args: {"minimum_met": False})
     with pytest.raises(SourceRejected, match="24") as error:
-        ensure_native_size(game, sampled, rng=Random(42))
+        ensure_native_cell_size(game, sampled, rng=Random(42))
     assert error.value.glyph_checks == 10
 
 
@@ -101,7 +101,7 @@ def test_zoom_filters_sizes_without_clamping_to_cap():
     sizes = []
     for _ in range(1000):
         game = dict(rows=100, columns=10, appearance=dict(cell_size=24, zoom=2.))
-        ensure_native_size(game, dict(minimum_glyph_height=None), rng=rng)
+        ensure_native_cell_size(game, dict(minimum_glyph_height=None), rng=rng)
         sizes.append(game["appearance"]["cell_size"])
     assert set(sizes) == {10, 11, 12}
     assert 400 < sizes.count(12) < 600
@@ -154,7 +154,7 @@ def test_custom_resolution_policy_and_fitting():
     distribution = {"wide": {"weight": 1, "range": (15, 30)},
                     "short": {"weight": 1, "range": (5, 14)}}
     board = BoardPolicy(board_dimension_distribution=distribution, resolution_caps={"short": 32, "wide": 24},
-                        min_native_size=12, min_target_pitch=12.5, target_pitch=True)
+                        min_native_cell_size=12, min_target_pitch=12.5, target_pitch=True)
     policy = SamplingPolicy(board=board, capture={"resize_probability": 0},
                             legibility=LegibilityPolicy(min_glyph_height=9., glyph_requires_symbol_activation=False))
     restored = SamplingPolicy.from_dict(json.loads(json.dumps(policy.to_dict())))
@@ -194,7 +194,7 @@ def test_sampled_board_uses_actual_longest_dimension(branch, cap):
 
 
 def test_custom_bands_survive_round_trip():
-    board = replace(SamplingPolicy().board, min_native_size=12, min_target_pitch=12,
+    board = replace(SamplingPolicy().board, min_native_cell_size=12, min_target_pitch=12,
                     native_cell_size_distribution={(12, 24): 7, (24, 32): 0, (32, 48): 3},
                     target_pitch_distribution={(12, 16): 2, (16, 24): 8, (24, 32): 1})
     assert type(board).from_dict(json.loads(json.dumps(board.to_dict()))) == board
@@ -240,4 +240,4 @@ def test_zoom_excludes_all_positive_native_bands():
     board = replace(SamplingPolicy().board, native_cell_size_distribution={(16, 24): 10, (10, 16): 0})
     game = dict(rows=70, columns=8, appearance=dict(cell_size=18, zoom=2.))
     with pytest.raises(SourceRejected, match="zoom limits"):
-        ensure_native_size(game, dict(minimum_glyph_height=None), rng=Random(42), board_policy=board)
+        ensure_native_cell_size(game, dict(minimum_glyph_height=None), rng=Random(42), board_policy=board)

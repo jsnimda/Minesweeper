@@ -364,6 +364,15 @@ def _validate_gameplay_policy(gameplay, mode):
     _range(gameplay['question_mark_probability'], (0, 1), 'question_mark_probability')
 
 
+def _native_cell_minimum(board):
+    """Read either spelling without changing the fingerprinted generation config."""
+    if "min_native_size" in board:
+        if "min_native_cell_size" in board:
+            raise ValueError("Conflicting native cell size minima")
+        return board["min_native_size"]
+    return board["min_native_cell_size"]
+
+
 def _validate_resolution(board, legibility):
     _fields(legibility, "probability min_glyph_height glyph_requires_symbol_activation", "legibility policy")
     height = legibility["min_glyph_height"]
@@ -373,8 +382,8 @@ def _validate_resolution(board, legibility):
             raise ValueError("Invalid glyph height")
     if type(legibility["glyph_requires_symbol_activation"]) is not bool:
         raise ValueError("Invalid glyph activation")
-    native, pitch = board["min_native_size"], board["min_target_pitch"]
-    _integer(native, "min_native_size", 1)
+    native, pitch = _native_cell_minimum(board), board["min_target_pitch"]
+    _integer(native, "min_native_cell_size", 1)
     _number(pitch, "min_target_pitch")
     caps = board["resolution_caps"]
     categories = board["board_dimension_distribution"]
@@ -400,7 +409,7 @@ def _validate_resolution(board, legibility):
         _number(sum(weight for _, weight in entries), name)
         if any(not any(weight > 0 and lo >= minimum and hi <= cap for (lo, hi), weight in entries)
                for cap in caps.values()):
-            raise ValueError(f"Invalid target pitch or native size policy: no eligible {name} band")
+            raise ValueError(f"Invalid target pitch or native cell size policy: no eligible {name} band")
     for item in categories.values():
         _fields(item, "weight range", "board dimension category")
         _range(item["weight"], (0, math.inf), "dimension weight")
@@ -446,7 +455,7 @@ class SavedGenerationConfig:
         if 'resolution_bands' in board:
             raise ValueError("Obsolete resolution policy")
         if self.generator_revision != GENERATOR_REVISION and any(
-                name in board for name in ('min_native_size', 'min_target_pitch', 'native_cell_size_distribution',
+                name in board for name in ('min_native_size', 'min_native_cell_size', 'min_target_pitch', 'native_cell_size_distribution',
                                            'target_pitch_distribution', 'resolution_caps')):
             raise ValueError("Mixed resolution policies")
         if 'legibility' in policy and self.generator_revision != GENERATOR_REVISION:
@@ -824,7 +833,7 @@ def _validate_provenance(annotation, states, final_pitch, config):
             native = resolution['native_minimum']
         else:
             minimum = board_policy['min_target_pitch']
-            native = board_policy['min_native_size']
+            native = _native_cell_minimum(board_policy)
             if not any(weight > 0 and minimum <= lo <= requested_pitch <= hi <= cap
                        for (lo, hi), weight in board_policy['target_pitch_distribution']):
                 raise ValueError('Requested pitch outside enabled bands')
@@ -960,7 +969,7 @@ def _matches_policy(p, source, policy, game, before):
             raise ValueError('fitted cell size is outside shared fitting limits')
     else:
         native = (board_policy['resolution']['native_minimum'] if 'resolution' in board_policy
-                  else board_policy['min_native_size'])
+                  else _native_cell_minimum(board_policy))
         cap = _saved_cap(board_policy, rows, columns)
         if 'native_cell_size_distribution' in board_policy and not any(
                 weight > 0 and native <= lo <= board['cell_size'] <= (hi if hi == cap else hi - 1) and hi <= cap
@@ -968,7 +977,7 @@ def _matches_policy(p, source, policy, game, before):
             raise ValueError('sampled cell size outside policy')
         if not native <= board['cell_size'] <= cap:
             raise ValueError('sampled cell size outside policy')
-        adjustment = sampled.get('native_size_adjustment', {})
+        adjustment = sampled.get('native_cell_size_adjustment', sampled.get('native_size_adjustment', {}))
         if not board['cell_size'] <= before['appearance']['cell_size'] <= cap or (
                 adjustment and adjustment['initial'] != board['cell_size']):
             raise ValueError('sampled cell size disagrees with request')

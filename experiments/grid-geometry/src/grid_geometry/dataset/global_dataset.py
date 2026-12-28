@@ -94,7 +94,7 @@ def _render_complete(rng, category, mode, config):
         scene,
         capture_parameters=sampled["capture"], sampling_metadata=sampled["metadata"], board_policy=policy.board,
         minimum_cell_size=policy.board.min_effective_cell_size,
-        minimum_fit_size=policy.board.min_native_size,
+        minimum_fit_size=policy.board.min_native_cell_size,
         native_budget=config.sampling.standalone_image_budget,
     )
     apply_scene_legibility(scene, sampled["metadata"], (1., 1.))

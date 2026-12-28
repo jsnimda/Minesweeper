@@ -188,7 +188,7 @@ def test_saved_capture_rejects_invalid_probability(record_v5, probability):
 def test_saved_policy_rejects_modified_resolution(record_v5):
     manifest, _ = record_v5
     data = manifest["generation_config"]
-    data["sampling"]["board"]["min_native_size"] = 64
+    data["sampling"]["board"]["min_native_cell_size"] = 64
     with pytest.raises(ValueError, match="target pitch"):
         SavedGenerationConfig(data)
 
@@ -291,9 +291,22 @@ def test_previous_export_remains_readable(record_v5):
 
 def _legacy_policy(data):
     board = data["sampling"]["board"]
-    for name in ("min_native_size", "min_target_pitch", "native_cell_size_distribution", "target_pitch_distribution", "resolution_caps"):
+    for name in ("min_native_cell_size", "min_target_pitch", "native_cell_size_distribution", "target_pitch_distribution", "resolution_caps"):
         del board[name]
     data["sampling"]["legibility"] = {"probability": 0., "glyph_mode": "extended"}
+
+
+def test_v9_original_native_minimum_remains_readable(record_v5):
+    manifest, annotation = record_v5
+    data = manifest["generation_config"]
+    board = data["sampling"]["board"]
+    board["min_native_size"] = board.pop("min_native_cell_size")
+    manifest["config_sha256"] = annotation["config_sha256"] = config_fingerprint(_Snapshot(data))
+    assert validate_manifest(manifest).to_dict() == data
+    validate_annotation(annotation, manifest=manifest)
+    board["min_native_cell_size"] = board["min_native_size"]
+    with pytest.raises(ValueError, match="Conflicting native cell size"):
+        SavedGenerationConfig(data)
 
 
 def test_v8_snapshot_remains_readable(record_v5):

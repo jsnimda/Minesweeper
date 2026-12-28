@@ -445,6 +445,20 @@ def test_numeric_fit_limits_native_body_after_zoom(monkeypatch, target, expected
                    board_policy=BoardPolicy())
     assert effective_cell_size(appearance["cell_size"], appearance["zoom"]) == expected
 
+def test_original_native_minimum_is_read_only():
+    from numeric_recognition.dataset.generation_config import GenerationConfig
+    from numeric_recognition.dataset.validation import _read_configuration
+
+    current = GenerationConfig().to_dict()
+    data = GenerationConfig().to_dict()
+    board = data["sampling"]["board"]
+    board["min_native_size"] = board.pop("min_native_cell_size")
+    assert _read_configuration(data).to_dict() == current
+    assert "min_native_size" in board
+    with pytest.raises(ValueError, match="min_native_cell_size"):
+        GenerationConfig.from_dict(data)
+
+
 def test_legacy_numeric_configuration_reader():
     from numeric_recognition.dataset.generation_config import GenerationConfig
     from numeric_recognition.dataset.validation import _read_configuration
@@ -452,7 +466,7 @@ def test_legacy_numeric_configuration_reader():
     data = GenerationConfig().to_dict()
     sampling = data["sampling"]
     board = sampling["board"]
-    for key in ("min_native_size", "min_target_pitch", "native_cell_size_distribution", "target_pitch_distribution", "resolution_caps"):
+    for key in ("min_native_cell_size", "min_target_pitch", "native_cell_size_distribution", "target_pitch_distribution", "resolution_caps"):
         del board[key]
     board["resolution"] = {
         "native_minimum": 10, "target_minimum": {"safe": 10, "extended": 8},

@@ -82,9 +82,9 @@ def _fit(appearance, game, component, target_height, factor, budget, *, board_po
     box = layout[component]
     desired_zoom = max(.25, min(4., target_height / ((box[3]-box[1]) * factor)))
     cap = resolution_cap(*game['board'].shape, policy=board_policy)
-    for cell in range(appearance['cell_size'], board_policy.min_native_size - 1, -1):
+    for cell in range(appearance['cell_size'], board_policy.min_native_cell_size - 1, -1):
         appearance['cell_size'] = cell
-        appearance['zoom'] = min(cap / cell, max(desired_zoom, board_policy.min_native_size / cell))
+        appearance['zoom'] = min(cap / cell, max(desired_zoom, board_policy.min_native_cell_size / cell))
         layout = _layout(appearance, game)
         if (within_image_budget(layout['size'], budget)
                 and within_image_budget(capture_size(layout['size'], factor), budget)):
