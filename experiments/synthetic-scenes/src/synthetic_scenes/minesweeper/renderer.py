@@ -84,11 +84,26 @@ def _draw_content(canvas, x, y, size, state, font, palette, mine_under_flag,
             _draw_wrong_flag(canvas, x, y, size, symbols.get('wrong_flag_cross', defaults.WRONG_FLAG_CROSS))
 
 
+def draw_cross(canvas, x, y, size, ink, *, starting=False, span=None, thickness=None,
+               cap=skia.Paint.kRound_Cap):
+    """Span is the centerline projection on either axis, in cell units."""
+    if thickness is None:
+        thickness = max(1, size*.14) if starting else size*.065
+    if span is None and not starting:
+        left, right = x + .2*size, x + .8*size
+        top, bottom = y + .2*size, y + .8*size
+    else:
+        offset = size * (.23 if span is None else span/2)
+        cx, cy = x + size/2, y + size/2
+        left, right = cx-offset, cx+offset
+        top, bottom = cy-offset, cy+offset
+    options = {} if cap == skia.Paint.kRound_Cap else {"cap": cap}
+    line(canvas, (left, top), (right, bottom), ink, thickness, **options)
+    line(canvas, (right, top), (left, bottom), ink, thickness, **options)
+
+
 def _draw_wrong_flag(canvas, x, y, size, ink):
-    left, right = x + .2*size, x + .8*size
-    top, bottom = y + .2*size, y + .8*size
-    line(canvas, (left, top), (right, bottom), ink, size*.065)
-    line(canvas, (right, top), (left, bottom), ink, size*.065)
+    draw_cross(canvas, x, y, size, ink)
 
 
 def _axis_edges(count, pitch, gap):
@@ -316,7 +331,7 @@ def render_board(
         defaults.FLAG_SCALE, defaults.FLAG_SX, defaults.FLAG_SY, defaults.FLAG_FLIP,
         defaults.FLAG_ROTATION, defaults.FLAG_DX, defaults.FLAG_DY,
     )
-    mine_transformed = (mine_scale, mine_sx, mine_sy, mine_flip, mine_rotation, mine_dx, mine_dy) != (
+    mine_transformed = mine_design != "asterisk" and (mine_scale, mine_sx, mine_sy, mine_flip, mine_rotation, mine_dx, mine_dy) != (
         defaults.MINE_SCALE, defaults.MINE_SX, defaults.MINE_SY, defaults.MINE_FLIP,
         defaults.MINE_ROTATION, defaults.MINE_DX, defaults.MINE_DY,
     )
@@ -369,13 +384,20 @@ def render_board(
     if legibility_capture_scale is not None:
         for kind in ('flag', 'mine'):
             options = resolved_symbols[kind]
+            if options["design"] == "asterisk":
+                continue
             record = fit_symbol(kind, options, size=size, pitch=pitch,
                                 capture_scale=capture_scale, elevation=elevation)
             options['scale'] *= record['multiplier']
             legibility[kind] = record
         # Enlarged symbols must use the same two-pass order as explicit transforms.
         flag_transformed |= legibility['flag']['multiplier'] > 1
-        mine_transformed |= legibility['mine']['multiplier'] > 1
+        if 'mine' in legibility:
+            mine_transformed |= legibility['mine']['multiplier'] > 1
+
+    if mine_resolution["design"] == "asterisk":
+        resolved_symbols["mine"]["font"] = font
+        resolved_symbols["mine"]["font_transform"] = (font_sx, font_sy, font_dx, font_dy)
 
     # Share the overlay predicate between drawing and visual annotations.
     mine_under_flags = ((cells == CellState.FLAG_ON_MINE) if game is None else
@@ -385,10 +407,7 @@ def render_board(
     def draw_content(row, col, state):
         if starting_markers[row, col]:
             ink = symbol_colors.get("starting_marker", defaults.STARTING_MARKER)
-            cx, cy = col * pitch + size / 2, row * pitch + size / 2
-            offset, stroke = size * .23, max(1, size * .14)
-            line(canvas, (cx - offset, cy - offset), (cx + offset, cy + offset), ink, stroke)
-            line(canvas, (cx - offset, cy + offset), (cx + offset, cy - offset), ink, stroke)
+            draw_cross(canvas, col*pitch, row*pitch, size, ink, starting=True)
             return
         mine_under_flag = bool(mine_under_flags[row, col])
         _draw_content(

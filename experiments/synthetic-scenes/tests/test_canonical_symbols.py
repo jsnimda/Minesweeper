@@ -262,3 +262,87 @@ def test_symbol_resolution_occurs_once_per_board(monkeypatch):
     ])
     renderer.render_board(game, visible_cells=cells, flag_design="waving", mine_design="circle")
     assert counts == {"flag": 1, "mine": 1}
+
+
+def test_google_silhouette_and_schema():
+    from synthetic_scenes.minesweeper.renderer import render_visual_board
+    from synthetic_scenes.minesweeper.symbols import resolve_flag
+
+    appearance = GameAppearance(flag_design="google", mine_design="asterisk", flag_base="none")
+    assert GameAppearance.model_validate_json(appearance.model_dump_json()) == appearance
+    assert resolve_flag("google")["design"] == "triangular"
+    with pytest.raises(ValueError):
+        resolve_flag("classic", design="google", base="rounded")
+    image, _ = render_visual_board([[10]], cell_size=100, flag_design="google",
+                                   palette_override={"flag_fill": "#123456", "flag_ink": "#ffffff"})
+    for point in [(50, 30), (36, 60), (25, 83)]:
+        assert image.getpixel(point)[:3] == (18, 52, 86)
+
+
+@pytest.mark.parametrize("change", [
+    {"font_family": "Roboto"}, {"bold": False}, {"font_scale": .4},
+    {"font_sx": 1.3}, {"font_sy": .7}, {"font_dx": .08}, {"font_dy": -.08},
+])
+def test_asterisk_uses_digit_typography(change):
+    from synthetic_scenes.minesweeper.renderer import render_visual_board
+
+    options = dict(mine_design="asterisk", cell_size=64, font_family="Arimo", bold=True)
+    original, _ = render_visual_board([[11]], **options)
+    changed, _ = render_visual_board([[11]], **(options | change))
+    assert changed.tobytes() != original.tobytes()
+
+
+@pytest.mark.parametrize("fit", [False, True])
+def test_asterisk_ignores_graphical_transforms(fit):
+    from synthetic_scenes.minesweeper.renderer import render_visual_board
+
+    options = dict(style="windows7", cell_size=16, mine_design="asterisk", font_scale=.4)
+    if fit:
+        options.update(legibility_capture_scale=(.5, .5), minimum_glyph_height=8.)
+    states = [[11, 12, 13, 15]]
+    image, meta = render_visual_board(states, **options)
+    moved, _ = render_visual_board(states, **options, mine_scale=.6, mine_rotation=15., mine_flip=True,
+                                   mine_sx=.9, mine_sy=1.1, mine_dx=.03, mine_dy=.02)
+    assert image.tobytes() == moved.tobytes()
+    if fit:
+        records = meta["style_parameters"]["symbol_legibility"]
+        assert set(records) == {"font", "flag"}
+        multiplier = records["font"]["multiplier"]
+        assert multiplier > 1
+        explicit, _ = render_visual_board(states, style="windows7", cell_size=16,
+                                          mine_design="asterisk", font_scale=.4*multiplier,
+                                          legibility_capture_scale=(.5, .5))
+        assert image.tobytes() == explicit.tobytes()
+
+
+@pytest.mark.parametrize("design", ["classic", "circle", "shaded", "flower", "cartoon_bomb"])
+def test_graphical_mines_ignore_typography(design):
+    from synthetic_scenes.minesweeper.renderer import render_visual_board
+
+    options = dict(style="windows7", cell_size=64, mine_design=design, mine_rotation=12.)
+    states = [[11, 12, 13, 15]]
+    original, _ = render_visual_board(states, **options)
+    changed, _ = render_visual_board(states, **options, font_family="Arimo", bold=False,
+                                     font_scale=.4, font_sx=.8, font_sy=1.2, font_dx=.08, font_dy=-.08)
+    assert changed.tobytes() == original.tobytes()
+
+
+def test_asterisk_compound_colors_and_order():
+    from synthetic_scenes.minesweeper.renderer import render_visual_board
+
+    palette = dict(mine_body="#123456", exploded_fill="#abcefa", wrong_flag_cross="#ff00ff")
+    image, _ = render_visual_board([[11, 12, 13]], cell_size=96, mine_design="asterisk",
+                                   palette_override=palette)
+    for index in range(3):
+        cell = image.crop((index*96, 0, (index+1)*96, 96))
+        assert any(rgb == (18, 52, 86) for _, rgb in cell.convert("RGB").getcolors(96*96))
+    assert image.getpixel((96+12, 12))[:3] == (171, 206, 250)
+    assert image.getpixel((2*96+48, 48))[:3] == (255, 0, 255)
+
+
+def test_symbol_sampling_weights():
+    from synthetic_scenes.sampling.constants.appearance.flag import FLAG_DESIGN_WEIGHTS
+    from synthetic_scenes.sampling.constants.appearance.mine import MINE_DESIGN_WEIGHTS
+
+    assert FLAG_DESIGN_WEIGHTS == dict(classic=25, triangular=35, rectangular=15, swallowtail=15, waving=10)
+    assert MINE_DESIGN_WEIGHTS == dict(classic=40, circle=20, shaded=15, flower=15, cartoon_bomb=10)

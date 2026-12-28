@@ -89,14 +89,16 @@ def validate_digit_palette(palette):
 
 def validate_symbol_compatibility(style, flag_design, flag_base, mine_design, mine_variant):
     if flag_design is not None and flag_design not in (
-        "classic", "triangular", "rectangular", "swallowtail", "waving",
+        "classic", "triangular", "rectangular", "swallowtail", "waving", "google",
     ):
         raise ValueError("Unknown flag design")
     design = flag_design or defaults.FLAG_DEFAULTS[style]["flag_design"]
     allowed_bases = ("trapezium", "stepped") if design == "classic" else ("none", "rounded")
+    if design == "google":
+        allowed_bases = ("none",)
     if flag_base is not None and flag_base not in allowed_bases:
         raise ValueError(f"Invalid base {flag_base!r} for flag design {design!r}")
-    if mine_design is not None and mine_design not in ("classic", "circle", "shaded", "flower", "cartoon_bomb"):
+    if mine_design is not None and mine_design not in ("classic", "circle", "shaded", "flower", "cartoon_bomb", "asterisk"):
         raise ValueError("Unknown mine design")
     if mine_variant not in ("classic", "flower"):
         raise ValueError("Unknown mine variant")

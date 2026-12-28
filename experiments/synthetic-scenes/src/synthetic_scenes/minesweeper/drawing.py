@@ -36,12 +36,12 @@ def polygon(canvas, points, fill):
     canvas.drawPath(path, paint)
 
 
-def line(canvas, a, b, fill, width):
+def line(canvas, a, b, fill, width, *, cap=skia.Paint.kRound_Cap):
     paint = skia.Paint(
         Color=color(fill),
         StrokeWidth=width,
         AntiAlias=True,
-        StrokeCap=skia.Paint.kRound_Cap,
+        StrokeCap=cap,
     )
     canvas.drawLine(*a, *b, paint)
 

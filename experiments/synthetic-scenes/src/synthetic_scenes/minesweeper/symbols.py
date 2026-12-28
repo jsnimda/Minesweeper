@@ -6,7 +6,8 @@ from contextlib import contextmanager
 import skia
 
 from . import defaults
-from .drawing import circle, color, flag, line, mine, mix, polygon, rounded_rect
+from .drawing import circle, color, flag, font_for, font_text, line, mine, mix, polygon, rounded_rect
+from .font_defaults import resolve_font_defaults
 from .mine_colors import MINE_DECORATIVE_MIX, shaded_mine_colors
 from .independent_symbols import draw_cartoon_bomb, draw_flower
 
@@ -38,8 +39,12 @@ def resolve_flag(style, *, fill=None, ink=None, design=None, base=None):
             "flag_fill": "#e02020",
             "flag_ink": "#202020",
         }
+    elif design == "google":
+        if base != "none":
+            raise ValueError("Google flag has an integrated pedestal")
+        palette = {"flag_fill": "#f4511e", "flag_ink": "#f4511e"}
     else:
-        if design not in ("triangular", "rectangular", "swallowtail", "waving"):
+        if design not in ("triangular", "rectangular", "swallowtail", "waving", "google"):
             raise ValueError(f"Unknown flag design: {design}")
         if base not in ("none", "rounded"):
             raise ValueError(f"Invalid modern flag base: {base}")
@@ -48,7 +53,7 @@ def resolve_flag(style, *, fill=None, ink=None, design=None, base=None):
             "flag_ink": "#202020",
         }
     fill = fill or palette["flag_fill"]
-    ink = ink or palette["flag_ink"]
+    ink = fill if design == "google" else ink or palette["flag_ink"]
     return {"design": design, "base": base, "fill": fill, "ink": ink}
 
 
@@ -68,6 +73,12 @@ def _draw_resolved_flag(canvas, x, y, size, *, design, base, fill, ink,
                     scale, sx, sy, flip, dx, dy, rotation):
         if design == 'classic':
             flag(canvas, 0, 0, size, fill=fill, ink=ink, base=base)
+            return
+        if design == "google":
+            points = ((.32, .13), (.81, .32), (.40, .49), (.40, .72),
+                      (.54, .81), (.54, .86), (.18, .86), (.18, .81),
+                      (.32, .72))
+            polygon(canvas, [(a*size, b*size) for a, b in points], fill)
             return
         line(canvas, (.39*size, .20*size), (.39*size, .79*size), ink, .065*size)
         if design == 'triangular':
@@ -147,7 +158,7 @@ def resolve_mine(style, variant=defaults.MINE_VARIANT, *, body=None, design=None
         style_defaults = (defaults.WINDOWS7_FLOWER_MINE_DEFAULTS if style == "windows7" and variant == "flower"
                            else defaults.MINE_DEFAULTS.get(style, defaults.MINE_DEFAULTS["classic"]))
         design = style_defaults["mine_design"]
-    if design not in ('classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'):
+    if design not in ('classic', 'circle', 'shaded', 'flower', 'cartoon_bomb', 'asterisk'):
         raise ValueError(f'Unknown mine design: {design}')
     return {
         "design": design,
@@ -158,17 +169,30 @@ def resolve_mine(style, variant=defaults.MINE_VARIANT, *, body=None, design=None
 
 
 def draw_mine(canvas, x, y, size, style, variant=defaults.MINE_VARIANT, *, body=None, design=None,
+              font_family=None, bold=None, font_scale=None,
+              font_sx=defaults.FONT_SX, font_sy=defaults.FONT_SY,
+              font_dx=defaults.FONT_DX, font_dy=defaults.FONT_DY,
               scale=defaults.MINE_SCALE, sx=defaults.MINE_SX, sy=defaults.MINE_SY, flip=defaults.MINE_FLIP, dx=defaults.MINE_DX, dy=defaults.MINE_DY,
               rotation=defaults.MINE_ROTATION, pitch=None):
     resolved = resolve_mine(style, variant, body=body, design=design)
+    if resolved["design"] == "asterisk":
+        face = resolve_font_defaults(style, font_family=font_family, bold=bold, font_scale=font_scale)
+        resolved["font"] = font_for(face["font_family"], size*face["font_scale"], face["bold"])
+        resolved["font_transform"] = (font_sx, font_sy, font_dx, font_dy)
     _draw_resolved_mine(canvas, x, y, size, **resolved, scale=scale, sx=sx, sy=sy,
                         flip=flip, dx=dx, dy=dy, rotation=rotation, pitch=pitch)
 
 
 def _draw_resolved_mine(canvas, x, y, size, *, design, body, uses_default_design, classic_body,
+                        font=None, font_transform=(),
                         scale=defaults.MINE_SCALE, sx=defaults.MINE_SX, sy=defaults.MINE_SY,
                         flip=defaults.MINE_FLIP, dx=defaults.MINE_DX, dy=defaults.MINE_DY,
                         rotation=defaults.MINE_ROTATION, pitch=None):
+    if design == "asterisk":
+        if not font.unicharToGlyph(ord("*")):
+            raise ValueError("Board font lacks an asterisk glyph")
+        font_text(canvas, "*", x + size/2, y + size/2, font, body or classic_body, size, *font_transform)
+        return
     with _transform(canvas, x, y, size, size if pitch is None else pitch,
                     scale, sx, sy, flip, dx, dy, rotation):
         if design == 'classic':

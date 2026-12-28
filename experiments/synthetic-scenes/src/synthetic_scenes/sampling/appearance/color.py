@@ -58,7 +58,7 @@ def build_color_scopes(*, mode, colorfulness, policy: ColorPolicy):
     return scopes
 
 
-def build_color_constraints(*, mode, policy: ColorPolicy, style=None):
+def build_color_constraints(*, mode, policy: ColorPolicy, style=None, flag_design=None):
     """Construct semantic constraints, including enabled optional constraints."""
     if mode not in ("light", "dark"):
         raise ValueError(f"Unknown color mode: {mode}")
@@ -79,6 +79,8 @@ def build_color_constraints(*, mode, policy: ColorPolicy, style=None):
         Contrast("wrong_flag_cross", "revealed", min_ratio=policy.min_foreground_contrast),
         Contrast("wrong_flag_cross", "mine_body", min_ratio=policy.min_foreground_contrast),
     ]
+    if flag_design == "google":
+        constraints.remove(Contrast("flag_ink", "covered", min_ratio=policy.min_foreground_contrast))
     if style == "classic":
         constraints = constraints[2:]
     if style != "classic" and policy.min_background_revealed_contrast is not None:
@@ -90,7 +92,7 @@ def build_color_constraints(*, mode, policy: ColorPolicy, style=None):
     return tuple(constraints)
 
 
-def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, colorfulness=None, instrumentation=False):
+def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, colorfulness=None, instrumentation=False, flag_design=None):
     """Sample one policy and solve for all primary colors, propagating failures."""
     if style not in BOARD_STYLE_WEIGHTS:
         raise ValueError(f"Unknown board style: {style}")
@@ -122,7 +124,7 @@ def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, color
                         "exploded_fill", "wrong_flag_cross")
     for role in foreground_roles:
         roles[role] = ColorRole(role if role in scopes else "foreground", count=8 if role == "digit" else 1)
-    constraints = build_color_constraints(mode=mode, policy=policy, style=style)
+    constraints = build_color_constraints(mode=mode, policy=policy, style=style, flag_design=flag_design)
     if style == "classic":
         # One solver variable supplies all three surface roles.
         del roles["background"]

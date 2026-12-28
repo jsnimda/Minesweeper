@@ -157,6 +157,8 @@ def _symbol_bounds(kind, design, base=None):
     for the containment check, not as rasterized ink masks.
     """
     if kind == 'flag':
+        if design == 'google':
+            return (.18, .13, .81, .86)
         if design == 'classic':
             return (.20, .19, .75, .7975)
         top = .1675

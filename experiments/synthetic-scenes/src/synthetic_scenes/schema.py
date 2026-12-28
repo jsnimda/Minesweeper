@@ -147,7 +147,7 @@ class GameAppearance(SceneModel):
     rounded_radius_ratio: Annotated[StrictFloat, Field(gt=0, le=.5, allow_inf_nan=False)] = defaults.ROUNDED_RADIUS_RATIO
     mine_variant: Literal['classic', 'flower'] = defaults.MINE_VARIANT
 
-    flag_design: Literal["classic", "triangular", "rectangular", "swallowtail", "waving"] | None = None
+    flag_design: Literal["classic", "triangular", "rectangular", "swallowtail", "waving", "google"] | None = None
     flag_base: Literal["trapezium", "stepped", "none", "rounded"] | None = None
     flag_scale: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = defaults.FLAG_SCALE
     flag_sx: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = defaults.FLAG_SX
@@ -157,7 +157,7 @@ class GameAppearance(SceneModel):
     flag_dx: Annotated[StrictFloat, Field(allow_inf_nan=False)] = defaults.FLAG_DX
     flag_dy: Annotated[StrictFloat, Field(allow_inf_nan=False)] = defaults.FLAG_DY
 
-    mine_design: Literal["classic", "circle", "shaded", "flower", "cartoon_bomb"] | None = None
+    mine_design: Literal["classic", "circle", "shaded", "flower", "cartoon_bomb", "asterisk"] | None = None
     mine_scale: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = defaults.MINE_SCALE
     mine_sx: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = defaults.MINE_SX
     mine_sy: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] = defaults.MINE_SY
