@@ -204,7 +204,8 @@ def test_real_gapped_render_uses_full_lattice(monkeypatch, style, path, target):
 
 
 @pytest.mark.parametrize('status', ['new', 'won', 'lost'])
-def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status):
+@pytest.mark.parametrize('glyph_mode,probability', [(None, 1.), ('safe', 0.), ('off', 1.)])
+def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, glyph_mode, probability):
     from cell_recognition.dataset.generator import _manifest
     from cell_recognition.dataset.schema import build_annotation, validate_annotation
     config = GenerationConfig(normal_probability=1, random_probability=0)
@@ -216,7 +217,8 @@ def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status):
     appearance = replace(policy.appearance, style=replace(policy.appearance.style,
                          board_style_weights={'classic': 1}, appearance_mode_weights={'default': 1}))
     config = replace(config, normal_gameplay=gameplay,
-                     sampling=replace(policy, board=board, appearance=appearance))
+                     sampling=replace(policy, board=board, appearance=appearance,
+                                      legibility=LegibilityPolicy(probability, glyph_mode)))
     monkeypatch.setattr(source, 'sample_pitch', lambda *args: ('scaled', 13.6))
     image, annotations, provenance = source.generate_source(split='train', index=0, attempt=0, config=config)
     manifest = _manifest(tmp_path / 'normal', config)

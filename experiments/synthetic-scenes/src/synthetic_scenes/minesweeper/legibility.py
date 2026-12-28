@@ -6,11 +6,9 @@ appearance remains unchanged; only an additional uniform enlargement is used.
 import math
 from functools import cache
 
-MIN_GLYPH_HEIGHT = 5.0
-MIN_GLYPH_WIDTH = 3.0
+from ..sampling.constants.legibility import MAX_EXTENT
 MIN_FLAG = (3.0, 5.0)
 MIN_MINE = (5.0, 5.0)
-MAX_EXTENT = .90
 
 
 def validate_capture_scale(scale):
@@ -77,11 +75,11 @@ def normalized_glyph_bounds(family, bold, glyphs=FONT_GLYPHS):
     return _measure_normalized_outlines(font_for(family, REFERENCE_EM, bold), glyphs)
 
 
-def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, capture_scale, elevation,
+def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, minimum_glyph_height, elevation, capture_scale=(1., 1.),
              outline_bounds=None):
     """Use linear outline dimensions for size and actual centering for safety.
 
-    Digit 1 is exempt from the width target. Microsoft elevation reduces the
+    Microsoft elevation reduces the
     native height; containment is checked in the cell-local coordinates before
     its vertical transform. Bounds estimate geometry, not raster visibility.
     """
@@ -94,11 +92,12 @@ def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, capture_scale, elevat
     em = size * scale
     widths = [(r - l) * em * abs(sx) for l, _, r, _ in outline_bounds]
     heights = [(b - t) * em * abs(sy) for _, t, _, b in outline_bounds]
-    native = (min(widths[1:]), min(heights) * elevation)
-    final = tuple(v * s for v, s in zip(native, capture_scale))
-    target = (MIN_GLYPH_WIDTH, MIN_GLYPH_HEIGHT)
+    if (type(minimum_glyph_height) not in (float, int)
+            or not math.isfinite(minimum_glyph_height) or minimum_glyph_height <= 0):
+        raise ValueError("minimum_glyph_height must be positive and finite")
+    native_height = min(heights) * elevation
     offset = (dx * size, dy * size)
-    required = _required(native, final, target)
+    required = max(1., minimum_glyph_height / native_height) if native_height > 0 else 1.
     cap = _safe_multiplier(size, (max(widths) / 2, max(heights) / 2), offset)
 
     def positioned_font(multiplier):
@@ -140,8 +139,16 @@ def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, capture_scale, elevat
                 else:
                     high = mid
             multiplier = low
-    return font, _record(multiplier, scale, tuple(v * multiplier for v in native),
-                         tuple(v * multiplier for v in final), target, safe)
+    native = (min(widths) * multiplier, native_height * multiplier)
+    return font, {
+        'multiplier': multiplier, 'sampled_scale': scale, 'effective_scale': scale * multiplier,
+        'native_dimensions': list(native),
+        'final_dimensions': [v * s for v, s in zip(native, capture_scale, strict=True)],
+        'minimum_glyph_height': minimum_glyph_height,
+        'minimum_met': native[1] + 1e-7 >= minimum_glyph_height,
+        'within_safe_extent': safe,
+    }
+
 
 def _symbol_bounds(kind, design, base=None):
     """Conservative normalized ink boxes from the canonical drawing primitives.

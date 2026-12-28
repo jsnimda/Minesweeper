@@ -1,3 +1,7 @@
-"""Default board-level symbol legibility activation probability."""
+"""Board legibility settings."""
 
 SYMBOL_LEGIBILITY_PROBABILITY = 0.50
+
+SAFE_MIN_GLYPH_HEIGHT = 8.0
+EXTENDED_MIN_GLYPH_HEIGHT = 5.0
+MAX_EXTENT = 0.90

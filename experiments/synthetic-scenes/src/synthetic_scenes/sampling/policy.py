@@ -40,7 +40,7 @@ class SamplingPolicy:
         return {"appearance": asdict(self.appearance), "board": self.board.to_dict(),
                 "gameplay": self.gameplay.to_dict(), "game_ui": self.game_ui.to_dict(),
                 "desktop": self.desktop.to_dict(), "capture": self.capture.to_dict(),
-                "legibility": asdict(self.legibility)}
+                "legibility": {k: v for k, v in asdict(self.legibility).items() if v is not None}}
 
     @classmethod
     def from_dict(cls, data):

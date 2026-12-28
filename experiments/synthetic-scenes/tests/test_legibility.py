@@ -55,7 +55,7 @@ def test_font_measurement_and_native_constraint():
     factory = lambda pixels: skia.Font(None, pixels)
     original = factory(8*.6)
     result, record = fit_font(factory, size=8, scale=.6, sx=.9, sy=.9, dx=0, dy=0,
-                              capture_scale=(2., 2.), elevation=1.)
+                              capture_scale=(2., 2.), elevation=1., minimum_glyph_height=5.)
     assert result.getSize() >= original.getSize()
     assert record['final_dimensions'] == pytest.approx([2*v for v in record['native_dimensions']])
     assert record['within_safe_extent'] or record['multiplier'] == 1.
@@ -82,7 +82,7 @@ def test_font_correction_with_measured_bounds(monkeypatch):
     monkeypatch.setitem(sys.modules, "skia", SimpleNamespace(Rect=Bounds))
     outlines = ((-.125, -.35, .125, .35),) + ((-.25, -.35, .25, .35),) * 8
     options = dict(scale=.6, sx=1., sy=1., dx=0., dy=0., capture_scale=(1., 1.),
-                   elevation=1., outline_bounds=outlines)
+                   elevation=1., minimum_glyph_height=5., outline_bounds=outlines)
     font, record = fit_font(Font, size=8, **options)
     assert record["minimum_met"] and record["within_safe_extent"]
     assert font.pixels == pytest.approx(5/.7)
@@ -90,13 +90,23 @@ def test_font_correction_with_measured_bounds(monkeypatch):
     _, large = fit_font(Font, size=32, **options)
     assert large["multiplier"] == 1.
     _, limited = fit_font(Font, size=8, **(options | {"capture_scale": (.5, .5)}))
-    assert not limited["minimum_met"] and limited["within_safe_extent"]
-    assert limited["native_dimensions"][1] == pytest.approx(7.2)
-    # A large capture cannot substitute for native detail. Elevation and
-    # displacement both remain active in the correction.
+    assert limited["minimum_met"] and limited["within_safe_extent"]
+    assert limited["multiplier"] == record["multiplier"]
+    assert limited["final_dimensions"][1] == pytest.approx(2.5)
+    _, safe = fit_font(Font, size=12, **(options | {"minimum_glyph_height": 8.}))
+    assert safe["effective_scale"] > .9 and safe["minimum_met"]
+    assert record["native_dimensions"][0] < 3
+    _, narrow = fit_font(Font, size=8, **(options | {"outline_bounds": ((-.04, -.35, .04, .35),) * 9}))
+    assert narrow["multiplier"] == record["multiplier"]
+    assert narrow["minimum_met"]
+    for axis in ("dx", "dy"):
+        _, constrained = fit_font(Font, size=8, **(options | {axis: .1, "minimum_glyph_height": 8., "sx": 1.4}))
+        assert constrained["within_safe_extent"] and not constrained["minimum_met"]
+    _, capped = fit_font(Font, size=32, **(options | {"scale": .05, "minimum_glyph_height": 8.}))
+    assert capped["multiplier"] == 4 and not capped["minimum_met"]
     _, upscaled = fit_font(Font, size=8, **(options | {"capture_scale": (2., 2.)}))
     assert upscaled["native_dimensions"] == pytest.approx(record["native_dimensions"])
-    _, displaced = fit_font(Font, size=8, **(options | {"dy": .1, "capture_scale": (.5, .5)}))
+    _, displaced = fit_font(Font, size=8, **(options | {"dy": .1, "minimum_glyph_height": 8.}))
     assert displaced["native_dimensions"][1] == pytest.approx(5.6)
     _, elevated = fit_font(Font, size=10, **(options | {"elevation": .8}))
     assert elevated["native_dimensions"][1] == pytest.approx(5.)
@@ -155,3 +165,27 @@ def test_normalized_outline_cache_is_per_font_face(monkeypatch):
         assert calls == [("Test face", 256., False), ("Test face", 256., True)]
     finally:
         legibility.normalized_glyph_bounds.cache_clear()
+
+
+@pytest.mark.usefixtures("prepared_fonts")
+def test_native_board_glyphs_independent_of_capture():
+    import numpy as np
+    from synthetic_scenes.minesweeper.renderer import render_visual_board
+
+    cells = np.array([[1, 2, 3, 4, 5, 6, 7, 8, 14]])
+    options = dict(style="microsoft", cell_size=16, font_scale=.4, minimum_glyph_height=8.)
+    image, meta = render_visual_board(cells, **options)
+    record = meta["style_parameters"]["symbol_legibility"]["font"]
+    assert record["minimum_met"] and record["multiplier"] > 1
+    for factor in (.25, 2.):
+        other, meta = render_visual_board(cells, **options, legibility_capture_scale=(factor, factor))
+        assert image.tobytes() == other.tobytes()
+        records = meta["style_parameters"]["symbol_legibility"]
+        assert records["font"]["effective_scale"] == record["effective_scale"]
+        assert records["font"]["minimum_met"]
+        assert records["font"]["final_dimensions"][1] == pytest.approx(8 * factor)
+    _, unraised = render_visual_board(cells, **options, microsoft_elevation=False)
+    plain = unraised["style_parameters"]["symbol_legibility"]["font"]
+    assert plain["effective_scale"] == pytest.approx(record["effective_scale"] * .95)
+    _, disabled = render_visual_board(cells, legibility_capture_scale=(.5, .5))
+    assert set(disabled["style_parameters"]["symbol_legibility"]) == {"flag", "mine"}

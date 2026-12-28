@@ -11,7 +11,7 @@ from synthetic_scenes.sampling.board import sample_dimensions, sample_cell_size
 from synthetic_scenes.sampling.appearance.appearance import sample_appearance
 from synthetic_scenes.sampling.capture import sample_capture
 from synthetic_scenes.sampling.game_ui import sample_game_zoom
-from synthetic_scenes.sampling.legibility import legibility_enabled
+from synthetic_scenes.sampling.legibility import sample_legibility
 
 from synthetic_scenes.minesweeper.geometry import cell_gap
 from .pitch import sample_pitch, padded_size, capture_factor
@@ -87,7 +87,7 @@ def _sample_visual_scene(rng, *, policy, split):
     capture = sample_capture(rng, policy=policy.capture)
     metadata = {'games': [{'board': board, 'gameplay_category': None, 'generation_mode': 'random',
                            'appearance': appearance['metadata'],
-                           'symbol_legibility_enabled': legibility_enabled(policy.legibility, seed)}],
+                           **sample_legibility(policy.legibility, seed)}],
                 'capture': capture['metadata']}
     return {'scene': scene, 'capture': capture['parameters'], 'metadata': metadata}
 

@@ -52,6 +52,7 @@ def test_shared_sampler_decision_and_capture_assignment(probability):
         enabled = legibility_enabled(policy.legibility, game['seed'])
         assert sampled['symbol_legibility_enabled'] is enabled
         if enabled:
+            assert game['appearance'].pop('minimum_glyph_height') == 5.
             assert game['appearance'].pop('legibility_capture_scale') == [.75, .8]
         else:
             assert 'legibility_capture_scale' not in game['appearance']
@@ -85,3 +86,23 @@ def test_capture_assignment_uses_sampled_activation_only():
     assert scene['windows'][0]['content']['appearance'] == {'cell_size': 10, 'legibility_capture_scale': [.8, .9]}
     assert scene['windows'][2]['content']['appearance'] == {'cell_size': 12}
     assert metadata == before
+
+
+@pytest.mark.parametrize("mode,height", [("safe", 8.), ("extended", 5.), ("off", None)])
+@pytest.mark.parametrize("probability", [0., 1.])
+def test_independent_glyph_policy(mode, height, probability):
+    from synthetic_scenes.sampling.legibility import sample_legibility
+
+    policy = SamplingPolicy(legibility={"probability": probability, "glyph_mode": mode})
+    assert SamplingPolicy.from_dict(policy.to_dict()) == policy
+    sampled = sample_legibility(policy.legibility, 1)
+    appearance = {}
+    scene = {"windows": [{"type": "minesweeper", "content": {"appearance": appearance}}]}
+    apply_scene_legibility(scene, {"games": [sampled]}, (.5, .5))
+    assert appearance.get("minimum_glyph_height") == height
+    assert ("legibility_capture_scale" in appearance) == bool(probability)
+
+
+def test_invalid_glyph_mode():
+    with pytest.raises(ValueError, match="glyph_mode"):
+        LegibilityPolicy(glyph_mode="unknown")

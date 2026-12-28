@@ -115,6 +115,7 @@ class GameAppearance(SceneModel):
     def check_zoom(cls, value):
         return validate_zoom(value)
 
+    minimum_glyph_height: Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)] | None = None
     legibility_capture_scale: tuple[Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)],
                                    Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)]] | None = None
     font_family: StrictStr | None = None
