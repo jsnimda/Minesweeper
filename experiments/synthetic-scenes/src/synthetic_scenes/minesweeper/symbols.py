@@ -1,6 +1,5 @@
 """Canonical cell-relative symbol geometry for style-default and independent designs."""
 
-import math
 from contextlib import contextmanager
 
 import skia
@@ -8,7 +7,8 @@ import skia
 from . import defaults
 from .drawing import circle, color, flag, font_for, font_text, line, mine, mix, polygon, rounded_rect
 from .font_defaults import resolve_font_defaults
-from .mine_colors import MINE_DECORATIVE_MIX, shaded_mine_colors
+from .mine_colors import MINE_DECORATIVE_MIX
+from .shaded_mine import draw_shaded_mine
 from .independent_symbols import draw_cartoon_bomb, draw_flower
 
 
@@ -104,48 +104,6 @@ def _draw_resolved_flag(canvas, x, y, size, *, design, base, fill, ink,
             rounded_rect(canvas, .23*size, .73*size, .36*size, .08*size, .025*size, ink)
 
 
-def _metal_mine(canvas, x, y, size, body):
-    """Draw the shared glossy sphere and eight spikes in cell-relative units."""
-    cx, cy = x + size/2, y + size/2
-    unit = size / 96
-    spike_color, tones = shaded_mine_colors(body)
-    for index in range(8):
-        angle = index * math.tau / 8
-        cosine, sine = math.cos(angle), math.sin(angle)
-        points = [
-            (cx + (px*cosine - py*sine)*unit, cy + (px*sine + py*cosine)*unit)
-            for px, py in ((-5, -19), (0, -37), (5, -19))
-        ]
-        polygon(canvas, points, spike_color)
-
-    radius = 25 * unit
-    body_paint = skia.Paint(AntiAlias=True)
-    body_paint.setShader(skia.GradientShader.MakeRadial(
-        skia.Point(cx - 6*unit, cy - 12.5*unit), 40*unit,
-        [color(tone) for tone in tones], [0., .40, .75, 1.],
-    ))
-    canvas.drawCircle(cx, cy, radius, body_paint)
-
-    # Clip before rotating so the white highlight cannot extend outside the sphere.
-    canvas.save()
-    try:
-        clip = skia.Path()
-        clip.addCircle(cx, cy, radius)
-        canvas.clipPath(clip, doAntiAlias=True)
-        canvas.translate(cx - 3*unit, cy - 13*unit)
-        canvas.rotate(-15)
-        highlight = skia.Paint(AntiAlias=True)
-        highlight.setShader(skia.GradientShader.MakeLinear(
-            [skia.Point(0, -8*unit), skia.Point(0, 8*unit)],
-            [skia.ColorSetARGB(round(.95*255), 255, 255, 255),
-             skia.ColorSetARGB(round(.15*255), 255, 255, 255)],
-            [0., 1.],
-        ))
-        canvas.drawOval(skia.Rect.MakeLTRB(-17*unit, -8*unit, 17*unit, 8*unit), highlight)
-    finally:
-        canvas.restore()
-
-
 def _google_mine(canvas, x, y, size, body, *, independent=False):
     circle(canvas, x + size/2, y + size/2, .25*size, body or ("#414141" if independent else defaults.MINE_DEFAULTS["google"]["mine_body"]))
     glint = '#777777' if body is None else (mix(body, '#ffffff', MINE_DECORATIVE_MIX) if independent else mix(body, '#ffffff', .25))
@@ -200,7 +158,7 @@ def _draw_resolved_mine(canvas, x, y, size, *, design, body, uses_default_design
         elif design == 'circle':
             _google_mine(canvas, 0, 0, size, body, independent=not uses_default_design)
         elif design == 'shaded':
-            _metal_mine(canvas, 0, 0, size, body)
+            draw_shaded_mine(canvas, size, body)
         elif design == 'flower':
             draw_flower(canvas, 0, 0, size, body)
         else:

@@ -134,56 +134,6 @@ def test_waving_banner_uses_supplied_quadratic_bounds(monkeypatch):
         (37.44, 16.78, 74.88, 47.54), abs=1e-4)
 
 
-def test_shaded_mine_geometry_and_draw_order(monkeypatch):
-    import math
-    from types import SimpleNamespace
-    import skia
-    from synthetic_scenes.minesweeper import symbols
-
-    gradients = []
-    class GradientShader:
-        @staticmethod
-        def MakeRadial(center, radius, colors, positions):
-            gradients.append(('radial', (center.x(), center.y()), radius, colors, positions))
-            return skia.GradientShader.MakeRadial(center, radius, colors, positions)
-        @staticmethod
-        def MakeLinear(points, colors, positions):
-            gradients.append(('linear', [(point.x(), point.y()) for point in points], colors, positions))
-            return skia.GradientShader.MakeLinear(points, colors, positions)
-
-    monkeypatch.setattr(symbols, 'skia', SimpleNamespace(
-        Paint=skia.Paint, Point=skia.Point, Path=skia.Path, Rect=skia.Rect,
-        ColorSetARGB=skia.ColorSetARGB, GradientShader=GradientShader,
-    ))
-    events = []
-    monkeypatch.setattr(symbols, 'polygon', lambda canvas, points, fill: events.append(('spike', points, fill)))
-
-    class Canvas:
-        def drawCircle(self, x, y, radius, paint): events.append(('body', x, y, radius))
-        def save(self): events.append(('save',))
-        def restore(self): events.append(('restore',))
-        def clipPath(self, *args, **kwargs): events.append(('clip',))
-        def translate(self, *args): events.append(('translate', *args))
-        def rotate(self, *args): events.append(('rotate', *args))
-        def drawOval(self, bounds, paint):
-            events.append(('highlight', bounds.left(), bounds.top(), bounds.right(), bounds.bottom()))
-
-    symbols._metal_mine(Canvas(), 0, 0, 96, None)
-    assert [event[0] for event in events] == ['spike'] * 8 + [
-        'body', 'save', 'clip', 'translate', 'rotate', 'highlight', 'restore']
-    assert events[0][1] == [(43, 29), (48, 11), (53, 29)]
-    assert all(event[2] == '#65717e' for event in events[:8])
-    assert events[2][1][1] == pytest.approx((85, 48))
-    assert math.dist(events[4][1][1], (48, 48)) == pytest.approx(37)
-    assert events[8] == ('body', 48, 48, 25)
-    assert events[11:14] == [('translate', 45, 35), ('rotate', -15), ('highlight', -17, -8, 17, 8)]
-    assert gradients[0][0:3] == ('radial', (42, 35.5), 40)
-    assert gradients[0][3:] == ([symbols.color(value) for value in
-        ('#c9d5df', '#8998a8', '#475564', '#252f3a')], [0., .4, .75, 1.])
-    assert gradients[1] == ('linear', [(0, -8), (0, 8)],
-        [skia.ColorSetARGB(242, 255, 255, 255), skia.ColorSetARGB(38, 255, 255, 255)], [0., 1.])
-
-
 def test_default_and_independent_shaded_use_same_custom_palette():
     from synthetic_scenes.minesweeper.symbols import draw_mine
     default = _image(draw_mine, style='windows7', body='#476890')
