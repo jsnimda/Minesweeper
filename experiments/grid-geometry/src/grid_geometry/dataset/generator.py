@@ -53,10 +53,6 @@ def _generate_one(task, *, config):
                 objective=objective)
             fields["source_mode"] = provenance["scene_mode"]
             fields["objective_source_mode"] = f"{objective}|{provenance['scene_mode']}"
-            capture = provenance.get("capture_parameters", {})
-            method = capture.get("resampling")
-            fields["interpolation"] = (getattr(method, "name", None)
-                                       if provenance.get("observation_downsampling_weights") is None else None)
             native_boards = provenance['native_annotations']['boards']
             games = [w['content'] for w in provenance['fitted_scene']['windows'] if w['type'] == 'minesweeper']
             requested_games = [w['content'] for w in provenance['requested_scene']['windows'] if w['type'] == 'minesweeper']
@@ -74,7 +70,7 @@ def _generate_one(task, *, config):
             fields["source_mode"] = getattr(exc, "scene_mode", fields["source_mode"])
             if fields["source_mode"] is not None:
                 fields["objective_source_mode"] = f"{objective}|{fields['source_mode']}"
-            fields["interpolation"] = getattr(exc, "interpolation", provenance.get("observation_interpolation", fields["interpolation"]))
+            fields["interpolation"] = provenance.get("observation_interpolation")
             if hasattr(exc, "sampled_games"):
                 boards = [board_factors(game) for game in exc.sampled_games]
             reason = exc.reason

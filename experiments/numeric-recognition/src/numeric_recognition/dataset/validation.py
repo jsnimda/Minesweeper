@@ -6,6 +6,9 @@ import math
 
 from tqdm.auto import tqdm
 from synthetic_scenes.generation import sample_attempt_seed
+from synthetic_scenes.augmentation import RESAMPLING_METHODS
+from synthetic_scenes.sampling.policies.capture import CapturePolicy
+from synthetic_scenes.sampling.utils import validate_weights
 from synthetic_scenes.sampling.policies.gameplay import GameplayPolicy
 
 from .crops import input_size, validate_display
@@ -16,6 +19,34 @@ from .loader import NumericDataset
 def _read_configuration(data):
     """Translate legacy numeric metadata only for read-only dataset verification."""
     sampling = data["sampling"]
+    capture = sampling["capture"]
+    fields = ("resampling_weights", "upsampling_weights", "downsampling_weights")
+    legacy = {"NEAREST", "BILINEAR", "BICUBIC", "LANCZOS", "BOX", "HAMMING"}
+    if "resampling_weights" in capture or any(legacy.intersection(capture.get(field, {})) for field in fields):
+        data = deepcopy(data)
+        sampling = data["sampling"]
+        capture = sampling["capture"]
+        if "resampling_weights" in capture:
+            if "upsampling_weights" in capture or "downsampling_weights" in capture:
+                raise ValueError("Mixed historical and directional capture weights")
+            weights = capture.pop("resampling_weights")
+            capture.update(upsampling_weights=weights, downsampling_weights=weights)
+        retired = False
+        for field in fields:
+            if field in capture:
+                weights = capture[field]
+                validate_weights(weights, legacy if legacy.intersection(weights) else set(RESAMPLING_METHODS), field)
+                retired |= bool({"BOX", "HAMMING"}.intersection(weights))
+                capture[field] = {name.lower(): weight for name, weight in weights.items()}
+        if retired:
+            # Verification uses saved crops, never replaying retired Pillow filters.
+            # Validate the other capture settings with an unused default distribution.
+            for field in fields:
+                capture.pop(field, None)
+            sampling["capture"] = CapturePolicy(**{
+                **capture, "blur_weights": dict(capture["blur_weights"]),
+                "jpeg_quality_weights": dict(capture["jpeg_quality_weights"]),
+            }).to_dict()
     if "probability" in sampling["legibility"]:
         # Verification uses counts and assignments, never replays historical fitting.
         data = deepcopy(data)

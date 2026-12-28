@@ -2,10 +2,15 @@
 from io import BytesIO
 import math
 
+import skia
 from PIL import Image, ImageEnhance, ImageFilter
 
 from .coordinates import transform_board
+from .image_conversion import image_to_pillow, pillow_to_image
 from .image_geometry import capture_size, capture_scale
+
+
+RESAMPLING_METHODS = ("nearest", "bilinear", "bicubic", "lanczos", "mipmap")
 
 
 def _finite_nonnegative(value):
@@ -42,8 +47,32 @@ def adjust_image(image, *, blur=0., brightness=1., contrast=1., jpeg_quality=Non
     return result
 
 
+def resize_image(image, size, method, *, box=None):
+    """Resize RGB capture pixels, optionally from a fractional observation box."""
+    if type(method) is not str or method not in RESAMPLING_METHODS:
+        raise ValueError('Unsupported resize resampling method')
+    if size == image.size and box is None:
+        return image
+    if method != 'mipmap':
+        return image.resize(size, Image.Resampling[method.upper()], box=box)
+
+    raster = pillow_to_image(image.convert('RGB')).withDefaultMipmaps()
+    if raster is None or not raster.hasMipmaps():
+        raise RuntimeError('Capture mipmap construction failed')
+    sampling = skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)
+    surface = skia.Surface(*size)
+    canvas = surface.getCanvas()
+    destination = skia.Rect.MakeWH(*size)
+    if box is None:
+        canvas.drawImageRect(raster, destination, sampling)
+    else:
+        canvas.drawImageRect(raster, skia.Rect.MakeLTRB(*box), destination, sampling,
+                             constraint=skia.Canvas.kFast_SrcRectConstraint)
+    return image_to_pillow(surface.makeImageSnapshot())
+
+
 def augment_scene(image, metadata, *, resize_factor=1., blur=0., brightness=1., contrast=1., jpeg_quality=None,
-                  resampling=Image.Resampling.LANCZOS):
+                  resampling='lanczos'):
     """Resize the composed image, then apply blur, brightness, contrast and JPEG.
 
     Metadata stays in final image coordinates, without rounding box edges.
@@ -53,11 +82,9 @@ def augment_scene(image, metadata, *, resize_factor=1., blur=0., brightness=1., 
     if not _finite_nonnegative(resize_factor) or resize_factor == 0:
         raise ValueError('Invalid scale or blur')
     _validate_adjustments(blur, brightness, contrast, jpeg_quality)
-    if not isinstance(resampling, Image.Resampling):
-        raise ValueError('Unsupported resize resampling method')
     w, h = image.size
     size = capture_size((w, h), resize_factor)
-    result = image.resize(size, resampling) if size != image.size else image
+    result = resize_image(image, size, resampling)
     result = adjust_image(result, blur=blur, brightness=brightness,
                           contrast=contrast, jpeg_quality=jpeg_quality)
     sx, sy = capture_scale((w, h), size)
@@ -67,5 +94,5 @@ def augment_scene(image, metadata, *, resize_factor=1., blur=0., brightness=1., 
     meta['augmentations'] = list(metadata.get('augmentations', ()))
     meta['augmentations'].append({'resize_factor': resize_factor, 'actual_scale': (sx,sy),
         'brightness': brightness, 'contrast': contrast,
-        'blur': blur, 'jpeg_quality': jpeg_quality, 'resampling': resampling.name})
+        'blur': blur, 'jpeg_quality': jpeg_quality, 'resampling': resampling})
     return result, meta

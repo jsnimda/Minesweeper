@@ -79,7 +79,7 @@ def capture_grid(image, annotations, *, rng, policy, sampled, budget, rerender=N
         method = resolve_downsampling(rng, capture["resampling"], scale=min(scales),
                                       downsampling_weights=policy.capture.downsampling_weights)
         capture.update(resize_factor=factor, resampling=method)
-        metadata.update(resize_factor=factor, resampling=method.name)
+        metadata.update(resize_factor=factor, resampling=method)
     if not within_image_budget(capture_size(image.size, capture["resize_factor"]), budget):
         raise SourceRejected("Captured source exceeds image budget", reason="source_budget")
     image, annotations = augment_scene(image, annotations, **capture)

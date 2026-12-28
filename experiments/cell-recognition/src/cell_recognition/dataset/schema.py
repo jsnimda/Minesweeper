@@ -552,10 +552,11 @@ class SavedGenerationConfig:
                 capture['upsampling_weights']
                 weights = capture['downsampling_weights']
                 if (not isinstance(weights, dict) or not weights
-                        or any(k not in ('BILINEAR', 'BICUBIC', 'LANCZOS', 'BOX', 'HAMMING', 'NEAREST')
+                        or any(k not in ('BILINEAR', 'BICUBIC', 'LANCZOS', 'BOX', 'HAMMING', 'NEAREST',
+                                          'nearest', 'bilinear', 'bicubic', 'lanczos', 'mipmap')
                                or type(v) not in (int, float) or not math.isfinite(v) or v < 0
                                for k, v in weights.items())
-                        or not 0 < sum(weights.values()) < math.inf or weights.get('NEAREST', 0) > 0):
+                        or not 0 < sum(weights.values()) < math.inf):
                     raise ValueError('Invalid saved downsampling weights')
             probability = capture['resize_probability']
             _number(probability, 'resize_probability')

@@ -6,6 +6,22 @@ import numpy as np
 
 from ..representation import CHANNEL_COUNT
 
+INTERPOLATION_RADII = {
+    "nearest": 0.0,
+    "bilinear": 1.0,
+    "bicubic": 2.0,
+    "lanczos": 3.0,
+    # Conservative margin for bilinear neighbors across two adjacent mip levels.
+    "mipmap": 3.0,
+}
+
+
+def interpolation_support(method, scale):
+    if method not in INTERPOLATION_RADII:
+        raise ValueError("unsupported observation interpolation")
+    return INTERPOLATION_RADII[method] * max(1.0, 1.0 / scale)
+
+
 @dataclass(frozen=True)
 class PhaseGeometry:
     """Unclipped board geometry in the coordinate system of the sample.

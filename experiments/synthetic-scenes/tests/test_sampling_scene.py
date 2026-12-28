@@ -70,9 +70,9 @@ def test_capture_extent_and_infeasible_dimensions():
     with pytest.raises(ValueError, match="dimensions"):
         sample_scene(Random(3), mode="grid", policy=configured(), split="train", faces=None, min_dimension=101)
     policy = SamplingPolicy(appearance={"style": {"appearance_mode_weights": {"default": 1}}},
-                            capture={"resize_range": (1, 1), "resampling_weights": {"BILINEAR": 1}})
+                            capture={"resize_range": (1, 1), "upsampling_weights": {"bilinear": 1}})
     result = sample_scene(Random(3), mode="game", policy=policy, split="train", faces=None, extent=True)
-    assert result["metadata"]["capture"]["resampling"] == "BILINEAR"
+    assert result["metadata"]["capture"]["resampling"] == "bilinear"
 
 
 def test_invalid_extent_is_rejected_before_rng_and_appearance(monkeypatch):
@@ -86,7 +86,7 @@ def test_invalid_extent_is_rejected_before_rng_and_appearance(monkeypatch):
         sample_scene(rng, mode="game", policy=configured(), split="train", faces=None, extent=True)
     assert rng.getstate() == before
 
-    policy = SamplingPolicy(capture={"resize_range": (1, 1), "resampling_weights": {"LANCZOS": 1}})
+    policy = SamplingPolicy(capture={"resize_range": (1, 1), "upsampling_weights": {"lanczos": 1}})
     with pytest.raises(ValueError, match="resampling"):
         sample_scene(rng, mode="game", policy=policy, split="train", faces=None, extent=True)
     assert rng.getstate() == before

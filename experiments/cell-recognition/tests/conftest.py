@@ -64,7 +64,7 @@ def record_v5():
              "windows": [{"type": "minesweeper", "content": game}]}
     factor = 187 / 180
     capture = {"resize_factor": factor, "brightness": 1., "contrast": 1., "blur": 0.,
-               "jpeg_quality": None, "resampling": "LANCZOS"}
+               "jpeg_quality": None, "resampling": "lanczos"}
     sampling = {"games": [{"board": {"branch": "beginner", "rows": 9, "columns": 9, "mine_count": 10,
                                     "aspect_ratio": None, "cell_size": 18},
                            "gameplay_category": "late", "generation_mode": "normal",
@@ -135,7 +135,7 @@ def completed_dataset(tmp_path, records):
     scene = {"mode": "grid", "seed": 21, "layout_seed": 23,
              "windows": [{"type": "minesweeper", "content": game}]}
     capture = {"resize_factor": factor, "brightness": 1., "contrast": 1., "blur": 0.,
-               "jpeg_quality": None, "resampling": "LANCZOS"}
+               "jpeg_quality": None, "resampling": "lanczos"}
     sampling = {"games": [{"board": {"branch": "variable", "rows": rows, "columns": columns,
                                     "mine_count": mines, "aspect_ratio": 1.2,
                                     "cell_size": 18},

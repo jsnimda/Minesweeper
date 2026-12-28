@@ -9,7 +9,6 @@ import pytest
 
 from synthetic_scenes.sampling.legibility import sample_legibility
 from synthetic_scenes.sampling.policies.legibility import LegibilityPolicy
-from PIL import Image
 
 from grid_geometry.dataset import source
 from grid_geometry.dataset.sampling_config import GeometrySamplingConfig
@@ -19,7 +18,7 @@ from synthetic_scenes import preparation
 
 
 def capture_parameters(factor):
-    return {'resize_factor': factor, 'resampling': Image.Resampling.LANCZOS,
+    return {'resize_factor': factor, 'resampling': "lanczos",
             'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}
 
 

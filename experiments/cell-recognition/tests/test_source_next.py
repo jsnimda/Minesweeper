@@ -24,7 +24,7 @@ def _fake_pipeline(monkeypatch, *, target=13.6):
                 'progress': .5, 'seed': rng.getrandbits(64),
                 'appearance': {'cell_size': 10, 'style': 'classic'}}
         return {'scene': {'mode': mode, 'windows': [{'type': 'minesweeper', 'content': game}]},
-                'capture': {'resize_factor': 1., 'resampling': Image.Resampling.LANCZOS,
+                'capture': {'resize_factor': 1., 'resampling': "lanczos",
                             'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}, 'metadata': {'games': [{'gameplay_category': 'mid', 'board': {}, **sample_legibility(policy.legibility)}], 'capture': {}}}
     def fit(game, mode, budget, minimum):
         calls.append(('fit', mode, deepcopy(budget), minimum))

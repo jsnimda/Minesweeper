@@ -7,17 +7,19 @@ RESIZE_PROBABILITY = 0.50
 RESIZE_RANGE = (0.65, 1.25)
 
 UPSAMPLING_WEIGHTS = {
-    "BILINEAR": 40,
-    "BICUBIC": 30,
-    "LANCZOS": 20,
-    "NEAREST": 10,
+    "nearest": 25,
+    "bilinear": 25,
+    "bicubic": 25,
+    "lanczos": 25,
+    "mipmap": 0,
 }
 
 DOWNSAMPLING_WEIGHTS = {
-    "BILINEAR": 40,
-    "BICUBIC": 40,
-    "LANCZOS": 20,
-    "NEAREST": 0,
+    "nearest": 0,
+    "bilinear": 25,
+    "bicubic": 25,
+    "lanczos": 25,
+    "mipmap": 25,
 }
 
 BLUR_WEIGHTS = {

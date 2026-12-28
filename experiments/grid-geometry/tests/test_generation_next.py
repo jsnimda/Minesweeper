@@ -30,7 +30,8 @@ def fake_source(rng, *, split, config, objective):
                   'native_size': (440, 440), 'captured_size': (440, 440), 'capture_transform': {'actual_scale': (1, 1)},
                   'sampling': {'games': [{'gameplay_category': 'new'}]}, 'fitted_scene': scene,
                   'requested_scene': deepcopy(scene), 'resolved_scene': {},
-                  'capture_parameters': {'resampling': Image.Resampling.BILINEAR}}
+                  'observation_downsampling_weights': config.policy.capture.downsampling_weights,
+                  'capture_parameters': {'resampling': "bilinear"}}
     return Image.new('RGB', (440, 440)), {'boards': [board]}, provenance
 
 
@@ -143,7 +144,7 @@ def test_cross_split_identity_rejection_resamples(monkeypatch, tmp_path):
     first = fake_source(
         random.Random(sample_attempt_seed(42, "val", 0, 0, "scene")),
         split="val",
-        config=None,
+        config=GeometrySamplingConfig(),
         objective="interior",
     )
     exclusion.write_text(json.dumps(first[2]["board_ids"]))
@@ -195,7 +196,8 @@ def test_negative_export_and_validation(monkeypatch, tmp_path, objective):
         provenance = {'scene_mode': 'desktop', 'native_annotations': {'boards': []}, 'board_ids': [],
                       'native_size': (200, 200), 'captured_size': (200, 200), 'capture_transform': {'actual_scale': (1, 1)},
                       'sampling': {'games': []}, 'fitted_scene': scene, 'requested_scene': scene, 'resolved_scene': {},
-                      'designated_application': app, 'capture_parameters': {'resampling': Image.Resampling.BILINEAR}}
+                      'designated_application': app, 'capture_parameters': {'resampling': "bilinear"},
+                      'observation_downsampling_weights': config.policy.capture.downsampling_weights}
         return Image.new('RGB', (200, 200)), {'boards': []}, provenance
     monkeypatch.setattr(generator, 'generate_source', fake_negative_source)
     monkeypatch.setattr(generator, 'select_observation', lambda rng, policy: {

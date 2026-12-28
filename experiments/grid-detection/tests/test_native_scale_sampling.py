@@ -3,7 +3,6 @@ from copy import deepcopy
 import random
 
 import pytest
-from PIL import Image
 
 from grid_detection.dataset import generator, sampler
 from synthetic_scenes.render import game_from_content, measure_content, render_scene
@@ -42,7 +41,7 @@ def _generate(monkeypatch, tmp_path, request, sampled_sizes, *, augment=False, b
         sampling_metadata['sampled_cell_sizes'] = sampled_sizes
         sampling_metadata['games'] = [{'appearance': {'appearance_mode': 'default'}, 'board': {'branch': 'variable'}, 'gameplay_category': 'hidden'} for _ in sampled_sizes]
         sampling_metadata['capture'] = {'resize_factor': 0.75}
-        sampling_metadata['capture_parameters'] = {'resize_factor': 0.75, 'resampling': Image.Resampling.LANCZOS, 'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}
+        sampling_metadata['capture_parameters'] = {'resize_factor': 0.75, 'resampling': "lanczos", 'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None}
         sampled = deepcopy(request)
         config = sampler.resolve_sampling(kwargs.get('config'))
         minimum = config.policy.board.min_native_cell_size
@@ -128,7 +127,7 @@ def test_standalone_sampler_fits_without_changing_board(monkeypatch):
     budget = _budget_for(game, 20)
     sampled = {'scene': {'mode': 'game', 'seed': 5, 'windows': [{'type': 'minesweeper', 'content': game}]},
                'capture': {'resize_factor': 1.0, 'blur': 0., 'brightness': 1., 'contrast': 1.,
-                           'jpeg_quality': None, 'resampling': Image.Resampling.LANCZOS},
+                           'jpeg_quality': None, 'resampling': "lanczos"},
                'metadata': {'games': [{'board': {'branch': 'variable'}, 'symbol_legibility_enabled': False}], 'capture': {}}}
     monkeypatch.setattr(sampler, 'sample_shared_scene', lambda *args, **kwargs: sampled)
     metadata = {}

@@ -147,11 +147,8 @@ def test_incompatible_capture_settings_are_rejected():
     resized = replace(policy, capture=replace(policy.capture, resize_probability=0.1))
     with pytest.raises(ValueError, match="resize_probability"):
         GeometrySamplingConfig(policy=resized)
-    unsupported = replace(policy, capture=replace(policy.capture, upsampling_weights={
-        "BOX": 1,
-    }))
     with pytest.raises(ValueError, match="resampling"):
-        GeometrySamplingConfig(policy=unsupported)
+        replace(policy.capture, upsampling_weights={"BOX": 1})
 
 
 def test_custom_shared_distributions_round_trip_and_affect_fingerprint():

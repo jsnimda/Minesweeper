@@ -15,7 +15,7 @@ from grid_geometry.dataset.validation import validate_dataset, validate_saved_da
 
 
 @pytest.fixture
-def dataset(tmp_path):
+def dataset(tmp_path, request):
     settings = GenerationConfig(train=1, val=1, test=1, seed=42).to_dict()
     sampling = GenerationConfig.from_dict(settings).sampling
     positive = effective_source_policy(sampling, "positive").to_dict()
@@ -31,6 +31,15 @@ def dataset(tmp_path):
         effective_positive_policy=positive,
         effective_negative_policy=negative,
     )
+    legacy = getattr(request, "param", False)
+    if legacy:
+        for policy in (config["sampling"]["policy"], positive, negative):
+            capture = policy["capture"]
+            for field in ("upsampling_weights", "downsampling_weights"):
+                capture[field] = {k.upper(): v for k, v in capture[field].items() if k != "mipmap"}
+            if legacy == "single":
+                capture["resampling_weights"] = capture.pop("upsampling_weights")
+                del capture["downsampling_weights"]
     config = json.loads(json.dumps(config))
     config['config_sha256'] = config_fingerprint(config)
     (tmp_path / 'config.json').write_text(json.dumps(config))
@@ -44,7 +53,7 @@ def dataset(tmp_path):
                       retries={}, source={'scene_mode': 'desktop', 'native_size': [384, 384],
                                           'captured_size': [384, 384]},
                       preprocessing={"objective": "negative", "actual_scale": [1., 1.], "nominal_scale": 1.,
-                                     "source_crop": [0, 0, 384, 384], "interpolation": "NEAREST"},
+                                     "source_crop": [0, 0, 384, 384], "interpolation": "NEAREST" if legacy else "nearest"},
                       observation_intent={"objective": "negative", "pitch_band": [16., 24.],
                                           "reference_pitch": 20., "reference_cell_size": 20},
                       grid_occupancy_fraction=0., grid_coverage_fraction=None, phase_supervision_fraction=None)
@@ -103,6 +112,7 @@ def write_records(root, records):
     (root / 'manifest.jsonl').write_text(''.join(json.dumps(r) + '\n' for r in records))
 
 
+@pytest.mark.parametrize("dataset", [False, True, "single"], indirect=True)
 def test_valid_and_lightweight_validation(dataset):
     assert validate_saved_dataset(dataset)['status'] == 'complete'
     assert validate_training_dataset(dataset)['split_counts'] == {'train': 1, 'val': 1, 'test': 1}

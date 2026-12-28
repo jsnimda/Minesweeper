@@ -23,12 +23,6 @@ class GeometrySamplingConfig:
             raise ValueError("policy must be a SamplingPolicy")
         if self.policy.capture.resize_probability != 0.0:
             raise ValueError("geometry generation requires capture resize_probability=0.0")
-        supported = {"NEAREST", "BILINEAR", "BICUBIC", "LANCZOS"}
-        if any(weight > 0 and method not in supported
-               for weights in (self.policy.capture.resampling_weights or {}, self.policy.capture.upsampling_weights or {},
-                               self.policy.capture.downsampling_weights or {})
-               for method, weight in weights.items()):
-            raise ValueError("geometry observation resampling supports NEAREST, BILINEAR, BICUBIC and LANCZOS")
         if not isinstance(self.observation, ObservationPolicy):
             raise ValueError("observation must be an ObservationPolicy")
         for name in ("policy", "observation", "standalone_image_budget"):

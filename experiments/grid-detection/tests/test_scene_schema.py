@@ -2,7 +2,6 @@
 import random
 
 import pytest
-from PIL import Image
 from pydantic import ValidationError
 
 from grid_detection.dataset import generator
@@ -31,7 +30,7 @@ def test_generator_does_not_retry_invalid_scene(tmp_path, monkeypatch):
                    'screen': {'width': 800, 'height': 600, 'scale': 1},
                    'desktop': {'shell': 'taskbar', 'style': 'modern', 'color_scheme': 'light'},
                    'wallpaper': {'category': 'procedural', 'seed': 9}, 'windows': []}
-        prepared['scene'] = prepare_scene(request, capture_parameters={'resize_factor': 1.0, 'resampling': Image.Resampling.LANCZOS,
+        prepared['scene'] = prepare_scene(request, capture_parameters={'resize_factor': 1.0, 'resampling': "lanczos",
                                 'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None},
             minimum_cell_size=8, minimum_fit_size=8,
             native_budget={'max_dimension': 4096, 'max_pixels': 12_000_000},
@@ -59,7 +58,7 @@ def test_placement_retries_remain_bounded(tmp_path, monkeypatch):
                    'screen': {'width': 1, 'height': 1, 'scale': 1},
                    'desktop': {'shell': 'taskbar', 'style': 'modern', 'color_scheme': 'light'},
                    'wallpaper': {'category': 'procedural', 'seed': 9}, 'windows': []}
-        prepare_scene(request, capture_parameters={'resize_factor': 1.0, 'resampling': Image.Resampling.LANCZOS,
+        prepare_scene(request, capture_parameters={'resize_factor': 1.0, 'resampling': "lanczos",
                                 'blur': 0., 'brightness': 1., 'contrast': 1., 'jpeg_quality': None},
             minimum_cell_size=8, minimum_fit_size=8,
             native_budget={'max_dimension': 4096, 'max_pixels': 12_000_000},

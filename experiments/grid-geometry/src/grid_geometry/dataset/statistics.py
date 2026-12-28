@@ -45,10 +45,8 @@ def configured_distributions(metadata):
         "interpolation_weights": {
             key: deepcopy(item["capture"][field])
             for name, item in (("positive", positive), ("negative", negative))
-            for field, key in (("resampling_weights", name),
-                               ("upsampling_weights", name + "_upsampling"),
+            for field, key in (("upsampling_weights", name + "_upsampling"),
                                ("downsampling_weights", name + "_downsampling"))
-            if field in item["capture"]
         },
     }
 

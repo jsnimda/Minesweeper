@@ -118,7 +118,7 @@ def test_pitch_excludes_random_resize_on_construction_and_restore(probability):
         SamplingPolicy.from_dict(saved)
 
 
-@pytest.mark.parametrize("target,method", [(10., "BOX"), (24., "BICUBIC")])
+@pytest.mark.parametrize("target,method", [(10., "mipmap"), (24., "bicubic")])
 def test_pitch_alone_selects_direction_and_preserves_adjustments(monkeypatch, target, method):
     from PIL import Image
     from synthetic_scenes import pitch_capture
@@ -126,7 +126,7 @@ def test_pitch_alone_selects_direction_and_preserves_adjustments(monkeypatch, ta
 
     policy = SamplingPolicy(board={"target_pitch": True},
                             capture={"resize_probability": 0., "resize_range": (.5, .5),
-                                     "upsampling_weights": {"BICUBIC": 1}, "downsampling_weights": {"BOX": 1}})
+                                     "upsampling_weights": {"bicubic": 1}, "downsampling_weights": {"mipmap": 1}})
     rng = Random(42)
     capture = sample_capture(rng, policy=policy.capture)
     assert capture["parameters"]["resize_factor"] == 1.
@@ -241,3 +241,34 @@ def test_zoom_excludes_all_positive_native_bands():
     game = dict(rows=70, columns=8, appearance=dict(cell_size=18, zoom=2.))
     with pytest.raises(SourceRejected, match="zoom limits"):
         ensure_native_cell_size(game, dict(minimum_glyph_height=None), rng=Random(42), board_policy=board)
+
+
+@pytest.mark.parametrize("method", ["nearest", "bilinear", "bicubic", "lanczos", "mipmap"])
+def test_padded_fractional_capture_geometry(monkeypatch, method):
+    from PIL import Image
+    from synthetic_scenes import pitch_capture
+    from synthetic_scenes.sampling.capture import sample_capture
+
+    policy = SamplingPolicy(board={"target_pitch": True},
+                            capture={"resize_probability": 0, "downsampling_weights": {method: 1}})
+    rng = Random(42)
+    capture = sample_capture(rng, policy=policy.capture)
+    sampled = {"capture": capture["parameters"], "metadata": {"capture": capture["metadata"]}}
+    monkeypatch.setattr(pitch_capture, "sample_target_pitch", lambda *args, **kwargs: 8.3)
+    image = Image.new("RGB", (57, 33))
+    board = {"rows": 3, "columns": 5, "style": "microsoft",
+             "style_parameters": {"gap": 3, "pitch_x": 12, "pitch_y": 12},
+             "boxes": {"grid": (0, 0, 57, 33)}, "cell_boxes": [[(0, 0, 9, 9)]]}
+    result, meta, target = pitch_capture.capture_grid(
+        image, {"size": image.size, "boards": [board]}, rng=rng, policy=policy,
+        sampled=sampled, budget={"max_dimension": 200, "max_pixels": 40000})
+    assert target == 8.3 and result.size == (42, 26)
+    sx, sy = 42 / 61, 26 / 37
+    assert meta["augmentations"][0]["actual_scale"] == (sx, sy)
+    assert meta["augmentations"][0]["resampling"] == sampled["metadata"]["capture"]["resampling"] == method
+    captured, = meta["boards"]
+    assert captured["boxes"]["grid"] == pytest.approx((2*sx, 2*sy, 59*sx, 35*sy))
+    assert captured["grid_origin"] == pytest.approx((.5*sx, .5*sy))
+    assert captured["x_edges"] == pytest.approx([(.5 + i*12)*sx for i in range(6)])
+    assert captured["y_edges"] == pytest.approx([(.5 + i*12)*sy for i in range(4)])
+    assert captured["cell_boxes"][0][0] == pytest.approx((2*sx, 2*sy, 11*sx, 11*sy))

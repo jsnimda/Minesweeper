@@ -402,3 +402,22 @@ def test_saved_distributions_exclude_disabled_bands(record_v5, field, band):
     manifest["config_sha256"] = annotation["config_sha256"] = config_fingerprint(_Snapshot(data))
     with pytest.raises(ValueError, match="outside"):
         validate_annotation(annotation, manifest=manifest)
+
+
+@pytest.mark.parametrize("single", [False, True])
+def test_historical_pillow_capture_metadata(record_v5, single):
+    manifest, annotation = record_v5
+    capture = manifest["generation_config"]["sampling"]["capture"]
+    for field in ("upsampling_weights", "downsampling_weights"):
+        capture[field] = {name.upper(): weight for name, weight in capture[field].items() if name != "mipmap"}
+    if single:
+        capture["resampling_weights"] = capture.pop("upsampling_weights")
+        del capture["downsampling_weights"]
+    provenance = annotation["provenance"]
+    provenance["capture_transform"]["resampling"] = "LANCZOS"
+    provenance["sampling"]["capture"]["resampling"] = "LANCZOS"
+    digest = config_fingerprint(SavedGenerationConfig(manifest["generation_config"]))
+    manifest["config_sha256"] = annotation["config_sha256"] = digest
+    snapshot = deepcopy((manifest, annotation))
+    validate_annotation(annotation, manifest=manifest)
+    assert (manifest, annotation) == snapshot

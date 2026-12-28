@@ -40,7 +40,7 @@ def test_coverage_uses_actual_pitch_and_separate_board_cell_denominators(complet
     assert cells['pitch_bin'] == cells['fitted_pitch_bin'] == {'[16,24)': 111}
     assert cells['generation_mode'] == {'balanced': 81, 'normal': 30}
     assert cells['palette_relationship'] == {'covered_lighter': 81, 'revealed_lighter': 30}
-    assert cells['capture_resampling'] == {'LANCZOS': 81, 'not applied': 30}
+    assert cells['capture_resampling'] == {'lanczos': 81, 'not applied': 30}
     coverage = result['strata']['pitch_bin']['[16,24)']
     assert coverage['visible_counts']['hidden'] == 107
     assert coverage['visible_board_coverage']['hidden'] == 2
@@ -93,8 +93,8 @@ def test_scaled_noop_preserves_old_report_projection(records):
     stats.observe(_metadata(annotation))
     assert stats.summary(extraction_requested=False)['board_distributions']['capture_resampling'] == {'not applied': 1}
     legacy = stats.summary(extraction_requested=False, legacy_capture=True)
-    assert legacy['board_distributions']['capture_resampling'] == {'LANCZOS': 1}
-    assert legacy['cell_distributions']['capture_resampling'] == {'LANCZOS': 81}
+    assert legacy['board_distributions']['capture_resampling'] == {'lanczos': 1}
+    assert legacy['cell_distributions']['capture_resampling'] == {'lanczos': 81}
 
 
 def test_shared_classic_surface_statistics_and_historical_colors(records):

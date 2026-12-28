@@ -14,7 +14,7 @@ def test_capture_defaults_and_customization():
 
 
 @pytest.mark.parametrize('options', [dict(resize_range=(0, 1)), dict(blur_weights={-1: 1}),
-                                     dict(resampling_weights={'unknown': 1}), dict(resize_probability=True)])
+                                     dict(upsampling_weights={'unknown': 1}), dict(resize_probability=True)])
 def test_invalid_capture_rejected(options):
     with pytest.raises(ValueError):
         CapturePolicy(**options)

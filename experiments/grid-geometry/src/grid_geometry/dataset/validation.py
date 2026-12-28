@@ -6,7 +6,8 @@ from pathlib import Path
 from PIL import Image
 
 from .config_identity import SUPPORTED_REVISIONS, config_fingerprint
-from .targets import sample_fractions, validate_boundary_parameters, validate_known_box
+from .targets import (INTERPOLATION_RADII, interpolation_support, sample_fractions,
+                      validate_boundary_parameters, validate_known_box)
 from ..representation import REPRESENTATION_ID
 
 SPLITS = ("train", "val", "test")
@@ -39,21 +40,19 @@ def validate_saved_dataset(root):
     capture = policy["capture"]
     if capture["resize_probability"] != 0.0:
         raise ValueError("geometry generation requires capture resize_probability=0.0")
-    supported = {"NEAREST", "BILINEAR", "BICUBIC", "LANCZOS"}
+    supported = set(INTERPOLATION_RADII) | {"NEAREST", "BILINEAR", "BICUBIC", "LANCZOS"}
     if "resampling_weights" in capture:
         if "upsampling_weights" in capture or "downsampling_weights" in capture:
             raise ValueError("mixed legacy and directional capture weights")
-        upsampling = capture["resampling_weights"]
+        distributions = (capture["resampling_weights"],)
     else:
-        upsampling = capture["upsampling_weights"]
-        weights = capture["downsampling_weights"]
+        distributions = (capture["upsampling_weights"], capture["downsampling_weights"])
+    for weights in distributions:
         if (not isinstance(weights, dict) or not weights
                 or any(k not in supported or type(v) not in (int, float) or not math.isfinite(v) or v < 0
                        for k, v in weights.items())
-                or not 0 < sum(weights.values()) < math.inf or weights.get("NEAREST", 0) > 0):
-            raise ValueError("invalid geometry downsampling weights")
-    if any(weight > 0 and method not in supported for method, weight in upsampling.items()):
-        raise ValueError("unsupported geometry observation resampling")
+                or not 0 < sum(weights.values()) < math.inf):
+            raise ValueError("invalid geometry observation resampling weights")
     for name, count in (("effective_positive_policy", 1), ("effective_negative_policy", 0)):
         expected = deepcopy(policy)
         expected["board"]["board_count_weights"] = [[count, 1]]
@@ -223,23 +222,17 @@ def _validate_record(record, config):
     for actual, extent, pixels in zip(scale, (crop[2] - crop[0], crop[3] - crop[1]), config["input_size"]):
         if not math.isclose(actual * extent, pixels, rel_tol=1e-9, abs_tol=1e-9):
             raise ValueError("crop transform disagrees with scale")
-    if preprocessing.get("interpolation") not in ("NEAREST", "BILINEAR", "BICUBIC", "LANCZOS"):
+    method = preprocessing.get("interpolation")
+    if method not in INTERPOLATION_RADII and method not in ("NEAREST", "BILINEAR", "BICUBIC", "LANCZOS"):
         raise ValueError("invalid interpolation")
     capture_policy = config["sampling"]["policy"]["capture"]
     if "downsampling_weights" in capture_policy:
         weights = capture_policy["downsampling_weights" if nominal < 1 else "upsampling_weights"]
         if weights.get(preprocessing["interpolation"], 0) <= 0:
             raise ValueError("interpolation disabled by directional capture policy")
-    radii = {
-        "NEAREST": 0.0,
-        "BILINEAR": 1.0,
-        "BICUBIC": 2.0,
-        "LANCZOS": 3.0,
-    }
-    radius = radii[preprocessing["interpolation"]]
     expected_known = []
     for start, length, factor, count in zip(crop[:2], source["captured_size"], scale, config["input_size"]):
-        margin = radius * max(1.0, 1.0 / factor)
+        margin = interpolation_support(method.lower(), factor)
         lower = max(0, math.ceil((margin - start) * factor - 0.5))
         upper = min(count, math.ceil((length - margin - start) * factor - 0.5))
         expected_known.append((lower, upper))

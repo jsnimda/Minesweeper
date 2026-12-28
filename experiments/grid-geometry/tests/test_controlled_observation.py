@@ -9,10 +9,11 @@ from grid_geometry.sampling import ObservationPolicy
 
 
 @pytest.mark.parametrize("method", [
-    Image.Resampling.NEAREST,
-    Image.Resampling.BILINEAR,
-    Image.Resampling.BICUBIC,
-    Image.Resampling.LANCZOS,
+    "nearest",
+    "bilinear",
+    "bicubic",
+    "lanczos",
+    "mipmap",
 ])
 @pytest.mark.parametrize("crop", [
     (3.25, 4.5, 35.25, 36.5),
@@ -34,8 +35,9 @@ def test_fractional_resampling_known_pixels(method, crop):
 def test_ordinary_negative_has_no_geometry_and_known_content():
     image = Image.new("RGB", (500, 400), "white")
     provenance = {
+        "observation_downsampling_weights": {"bilinear": 1},
         "capture_parameters": {
-            "resampling": Image.Resampling.BILINEAR,
+            "resampling": "bilinear",
         },
     }
     selection = {
@@ -68,8 +70,9 @@ def test_positive_observation_preserves_fractional_geometry(monkeypatch, objecti
     monkeypatch.setattr(observation, "captured_geometry", lambda annotations, provenance: geometry)
     image = Image.new("RGB", (700, 700), "white")
     provenance = {
+        "observation_downsampling_weights": {"bicubic": 1},
         "capture_parameters": {
-            "resampling": Image.Resampling.BICUBIC,
+            "resampling": "bicubic",
         },
     }
     selection = {
@@ -102,8 +105,9 @@ def test_each_boundary_anchor_is_feasible(monkeypatch, side):
             return next(candidate for candidate in values if candidate[0] == side)
 
     provenance = {
+        "observation_downsampling_weights": {"nearest": 1},
         "capture_parameters": {
-            "resampling": Image.Resampling.NEAREST,
+            "resampling": "nearest",
         },
     }
     selection = {
@@ -122,8 +126,9 @@ def test_each_boundary_anchor_is_feasible(monkeypatch, side):
 def test_hard_negative_overlap_is_known():
     image = Image.new("RGB", (500, 400), "white")
     provenance = {
+        "observation_downsampling_weights": {"bicubic": 1},
         "capture_parameters": {
-            "resampling": Image.Resampling.BICUBIC,
+            "resampling": "bicubic",
         },
         "designated_application": {
             "captured_visible_bounds": (140, 100, 340, 300),
@@ -150,7 +155,7 @@ def test_nearest_samples_mapped_pixel_centers(crop):
     for y in range(image.height):
         for x in range(image.width):
             image.putpixel((x, y), (x, y, 0))
-    output, known, scales = resample_observation(image, crop, Image.Resampling.NEAREST, size=(8, 8))
+    output, known, scales = resample_observation(image, crop, "nearest", size=(8, 8))
     assert known == (0, 0, 8, 8)
     for y in range(8):
         for x in range(8):
@@ -162,9 +167,9 @@ def test_nearest_samples_mapped_pixel_centers(crop):
 @pytest.mark.parametrize("pitch", [10., 20., 30.])
 def test_directional_observation_uses_actual_scale(pitch):
     image = Image.new("RGB", (900, 900), "white")
-    provenance = {"capture_parameters": {"resampling": Image.Resampling.NEAREST},
-                  "observation_downsampling_weights": {"BICUBIC": 1}}
+    provenance = {"capture_parameters": {"resampling": "nearest"},
+                  "observation_downsampling_weights": {"bicubic": 1}}
     selection = {"objective": "negative", "reference_pitch": pitch, "reference_cell_size": 20}
     _, _, metadata = preprocess_observation(image, {"boards": []}, provenance, random.Random(7), selection, ObservationPolicy())
-    expected = "BICUBIC" if pitch < 20 else "NEAREST"
+    expected = "bicubic" if pitch < 20 else "nearest"
     assert metadata["interpolation"] == provenance["observation_interpolation"] == expected

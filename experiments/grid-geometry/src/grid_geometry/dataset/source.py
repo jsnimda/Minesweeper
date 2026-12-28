@@ -95,8 +95,6 @@ def generate_source(rng, *, split, config, objective):
     except SourceRejected as exc:
         exc.scene_mode = mode
         exc.sampled_games = sampled_games
-        exc.interpolation = (sampled["capture"]["resampling"].name
-                             if policy.capture.downsampling_weights is None else None)
         raise
     apply_scene_legibility(request, sampled["metadata"], (1., 1.))
     try:
@@ -104,8 +102,6 @@ def generate_source(rng, *, split, config, objective):
     except SourceRejected as exc:
         exc.scene_mode = mode
         exc.sampled_games = sampled_games
-        exc.interpolation = (sampled["capture"]["resampling"].name
-                             if policy.capture.downsampling_weights is None else None)
         raise
     native_size = image.size
     native_annotations = deepcopy(annotations)
@@ -127,7 +123,5 @@ def generate_source(rng, *, split, config, objective):
         except SourceRejected as exc:
             exc.scene_mode = mode
             exc.sampled_games = sampled_games
-            exc.interpolation = (sampled["capture"]["resampling"].name
-                             if policy.capture.downsampling_weights is None else None)
             raise
     return image, annotations, provenance

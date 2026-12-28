@@ -54,3 +54,62 @@ def test_resize_transforms_fractional_edges_without_cell_boxes():
     assert board['grid_origin'] == pytest.approx((3*sx, 4*sy))
     assert transformed['augmentations'][-1]['actual_scale'] == (sx, sy)
     assert metadata == before
+
+
+@pytest.mark.parametrize("method", ["nearest", "bilinear", "bicubic", "lanczos"])
+@pytest.mark.parametrize("size", [(37, 19), (155, 103)])
+def test_pillow_pixel_equivalence(method, size):
+    from synthetic_scenes.augmentation import resize_image
+
+    image = Image.frombytes("RGB", (101, 67), bytes(i % 251 for i in range(101 * 67 * 3)))
+    old = image.resize(size, Image.Resampling[method.upper()])
+    assert resize_image(image, size, method).tobytes() == old.tobytes()
+
+
+@pytest.mark.parametrize("size", [(63, 42), (38, 25)])
+def test_mipmap_pixels(size, monkeypatch):
+    import numpy as np
+    import skia
+    from synthetic_scenes import augmentation
+
+    chart = Image.new("RGB", (101, 67))
+    for x, y, color in [(0, 0, "red"), (50, 0, "green"), (0, 33, "blue"), (50, 33, "white")]:
+        chart.paste(color, (x, y, x + 51, y + 34))
+    checker = Image.fromarray((np.indices((67, 101)).sum(axis=0) % 2 * 255).astype("uint8")).convert("RGB")
+    convert = augmentation.image_to_pillow
+
+    def opaque(snapshot):
+        assert (snapshot.toarray(colorType=skia.kRGBA_8888_ColorType)[:, :, 3] == 255).all()
+        return convert(snapshot)
+
+    monkeypatch.setattr(augmentation, "image_to_pillow", opaque)
+    result = augmentation.resize_image(chart, size, "mipmap")
+    assert result.mode == "RGB" and result.size == size
+    assert result.tobytes() == augmentation.resize_image(chart, size, "mipmap").tobytes()
+    for x in (0, -1):
+        for y in (0, -1):
+            assert result.getpixel((x, y)) == chart.getpixel((x, y))
+    raster = augmentation.pillow_to_image(checker).withDefaultMipmaps()
+    assert raster.hasMipmaps()
+    surface = skia.Surface(*size)
+    sampling = skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kLinear)
+    surface.getCanvas().drawImageRect(raster, skia.Rect.MakeWH(*size), sampling)
+    mip = augmentation.resize_image(checker, size, "mipmap")
+    assert mip.tobytes() == convert(surface.makeImageSnapshot()).tobytes()
+    linear = skia.SamplingOptions(skia.FilterMode.kLinear, skia.MipmapMode.kNone)
+    surface.getCanvas().drawImageRect(raster, skia.Rect.MakeWH(*size), linear)
+    assert np.asarray(mip).std() < np.asarray(convert(surface.makeImageSnapshot())).std()
+
+
+def test_identity_and_missing_mipmaps(monkeypatch):
+    from synthetic_scenes import augmentation
+    from types import SimpleNamespace
+
+    image = Image.new("RGB", (11, 7))
+    monkeypatch.setattr(Image.Image, "resize", lambda *args, **kwargs: pytest.fail("unexpected resize"))
+    monkeypatch.setattr(augmentation, "pillow_to_image", lambda image: pytest.fail("unexpected conversion"))
+    for method in ("nearest", "bilinear", "bicubic", "lanczos", "mipmap"):
+        assert augment_scene(image, {"boards": []}, resize_factor=1.01, resampling=method)[0] is image
+    monkeypatch.setattr(augmentation, "pillow_to_image", lambda image: SimpleNamespace(withDefaultMipmaps=lambda: None))
+    with pytest.raises(RuntimeError, match="mipmap"):
+        augmentation.resize_image(image, (5, 3), "mipmap")

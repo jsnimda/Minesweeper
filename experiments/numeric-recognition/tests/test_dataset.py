@@ -508,3 +508,25 @@ def test_read_historical_activation_policy_without_rewriting_saved_config():
     old['probability'] = -1.
     with pytest.raises(ValueError, match="historical legibility probability"):
         _read_configuration(data)
+
+
+@pytest.mark.parametrize("method", ["LANCZOS", "BOX", "HAMMING"])
+@pytest.mark.parametrize("single", [False, True])
+def test_historical_capture_verification_preserves_descriptor(method, single):
+    from numeric_recognition.dataset.validation import _read_configuration
+
+    data = preset("smoke").to_dict()
+    capture = data["sampling"]["capture"]
+    capture["upsampling_weights"] = {method: 1}
+    capture["downsampling_weights"] = {"BICUBIC": 1}
+    if single:
+        capture["resampling_weights"] = capture.pop("upsampling_weights")
+        del capture["downsampling_weights"]
+    original = json.dumps(data)
+    restored = _read_configuration(data)
+    assert json.dumps(data) == original
+    if method == "LANCZOS":
+        assert restored.sampling.capture.upsampling_weights == {"lanczos": 1}
+        assert restored.sampling.capture.downsampling_weights == ({"lanczos": 1} if single else {"bicubic": 1})
+    with pytest.raises(ValueError):
+        GenerationConfig.from_dict(data)

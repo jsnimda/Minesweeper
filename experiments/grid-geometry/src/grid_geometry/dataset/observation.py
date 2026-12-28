@@ -3,26 +3,16 @@ from dataclasses import asdict
 import math
 
 from PIL import Image
+from synthetic_scenes.augmentation import resize_image
 from synthetic_scenes.source_rejection import SourceRejected
 from synthetic_scenes.sampling.capture import resolve_downsampling
 
 from ..sampling.planning import anchor_interval, interior_interval, minimize_padding, overlap_interval
 from .positive_preprocessing import captured_geometry
+from .targets import interpolation_support
 
 
 INPUT_SIZE = (384, 384)
-
-
-def _support(method, scale):
-    radius = {
-        Image.Resampling.NEAREST: 0.0,
-        Image.Resampling.BILINEAR: 1.0,
-        Image.Resampling.BICUBIC: 2.0,
-        Image.Resampling.LANCZOS: 3.0,
-    }
-    if method not in radius:
-        raise ValueError("unsupported observation interpolation")
-    return radius[method] * max(1.0, 1.0 / scale)
 
 
 def resample_observation(image, crop, method, size=INPUT_SIZE):
@@ -31,8 +21,8 @@ def resample_observation(image, crop, method, size=INPUT_SIZE):
     width, height = size
     sx = width / (right - left)
     sy = height / (bottom - top)
-    margin_x = _support(method, sx)
-    margin_y = _support(method, sy)
+    margin_x = interpolation_support(method, sx)
+    margin_y = interpolation_support(method, sy)
     pad_left = max(0, math.ceil(-left + margin_x))
     pad_top = max(0, math.ceil(-top + margin_y))
     pad_right = max(0, math.ceil(right - image.width + margin_x))
@@ -51,7 +41,7 @@ def resample_observation(image, crop, method, size=INPUT_SIZE):
     padded = Image.new(image.mode, (end_x - origin_x, end_y - origin_y), 0)
     padded.paste(image.crop((x0, y0, x1, y1)), (x0 - origin_x, y0 - origin_y))
     box = (left - origin_x, top - origin_y, right - origin_x, bottom - origin_y)
-    result = padded.resize(size, resample=method, box=box)
+    result = resize_image(padded, size, method, box=box)
 
     def axis_known(start, length, scale, count, margin):
         # Nearest selects the source pixel containing the mapped output center.
@@ -73,7 +63,7 @@ def _draw(rng, interval, source_size, crop_size):
 
 
 def _known_bounds(image, scale, method):
-    margin = _support(method, scale)
+    margin = interpolation_support(method, scale)
     return (margin, margin, image.width - margin, image.height - margin)
 
 
@@ -86,8 +76,8 @@ def preprocess_observation(image, annotations, provenance, rng, selection, polic
     scale = (selection["desired_pitch"] / geometry.pitch_x if positive else
              selection["reference_pitch"] / selection["reference_cell_size"])
     method = resolve_downsampling(rng, method, scale=scale,
-                                  downsampling_weights=provenance.get("observation_downsampling_weights"))
-    provenance["observation_interpolation"] = method.name
+                                  downsampling_weights=provenance["observation_downsampling_weights"])
+    provenance["observation_interpolation"] = method
     crop_width = INPUT_SIZE[0] / scale
     crop_height = INPUT_SIZE[1] / scale
     known_source = _known_bounds(image, scale, method)
@@ -149,7 +139,7 @@ def preprocess_observation(image, annotations, provenance, rng, selection, polic
         "source_crop": crop,
         "nominal_scale": scale,
         "actual_scale": actual_scale,
-        "interpolation": method.name,
+        "interpolation": method,
         "known_box": known,
         "known_pixel_fraction": (known[2] - known[0]) * (known[3] - known[1]) / (INPUT_SIZE[0] * INPUT_SIZE[1]),
         "anchor_side": anchor,
