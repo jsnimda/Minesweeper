@@ -1,6 +1,7 @@
 """Projected geometry and production rendering of the metallic mine."""
 
 from dataclasses import replace
+from math import cos, hypot, radians, sin, sqrt
 
 import pytest
 import skia
@@ -25,6 +26,45 @@ def test_rotated_ellipse_hull(distance):
         assert not path.contains(52, 65)
     with pytest.raises(ValueError):
         metal.silhouette(replace(cone, radii=(0, 4)))
+
+
+@pytest.mark.parametrize("cone", metal._PATHS, ids=lambda cone: str(cone.number))
+def test_spherical_attachment_and_tangents(cone):
+    cx, cy = metal.BODY_CENTER
+    dx, dy = cone.center[0] - cx, cone.center[1] - cy
+    tx, ty = cone.tip[0] - cx, cone.tip[1] - cy
+    a, b = cone.radii
+    assert 0 < b <= a < metal.BODY_RADIUS
+    h = sqrt(metal.BODY_RADIUS**2 - a**2)
+    d = hypot(dx, dy)
+    assert 0 < d < h
+    assert b == pytest.approx(a * sqrt(1 - (d / h)**2))
+    angle = radians(cone.rotation)
+    assert dx*cos(angle) + dy*sin(angle) == pytest.approx(0, abs=1e-6)
+    assert dx*ty - dy*tx == pytest.approx(0, abs=1e-4)
+    assert dx*tx + dy*ty > d*d
+
+    path = metal._PATHS[cone]
+    assert path is metal._PATHS[cone]
+    assert path.serialize().bytes() == metal.silhouette(cone).serialize().bytes()
+    # A foreshortened cone with an interior apex has a complete elliptical hull.
+    if hypot(tx, ty) - d <= b:
+        assert path.contains(*cone.tip)
+        assert path.contains(*cone.center)
+        assert path.countPoints() == 9
+        return
+
+    points = path.getPoints()
+    for point in (points[1], points[-1]):
+        x, y = point.x() - cone.center[0], point.y() - cone.center[1]
+        u = (x*cos(angle) + y*sin(angle))/a
+        v = (y*cos(angle) - x*sin(angle))/b
+        assert u*u + v*v == pytest.approx(1, abs=1e-5)
+        assert abs(v) * (hypot(tx, ty) - d)/b == pytest.approx(1, abs=1e-4)
+
+
+def test_cone_inventory():
+    assert sorted(c.number for c in metal._PATHS) == list(range(1, 22))
 
 
 def render(size, **options):
