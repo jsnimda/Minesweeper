@@ -197,6 +197,63 @@ def test_normal_render_and_manifest_validation(monkeypatch, tmp_path, status, he
         assert all(value == 9 for row in annotation['source']['cell_states'] for value in row)
 
 
+@pytest.mark.parametrize('policy,expected', [
+    (LegibilityPolicy.safe(), {'font', 'flag'}),
+    (LegibilityPolicy.extended(), {'font', 'flag'}),
+    (LegibilityPolicy.safe(probability=0.), {'font'}),
+    (LegibilityPolicy(0., 7., True), set()),
+    (LegibilityPolicy(1., None, False), {'flag'}),
+])
+def test_asterisk_annotation_legibility(monkeypatch, tmp_path, policy, expected):
+    from cell_recognition.dataset.generator import _manifest
+    from cell_recognition.dataset.schema import build_annotation, validate_annotation
+
+    # Inject the design after sampling to preserve the production weights.
+    sample_scene = source.sample_scene
+
+    def sample(*args, **kwargs):
+        sampled = sample_scene(*args, **kwargs)
+        sampled['scene']['windows'][0]['content']['appearance']['mine_design'] = 'asterisk'
+        return sampled
+
+    monkeypatch.setattr(source, 'sample_scene', sample)
+    config = GenerationConfig(gameplay_mode_weights={'normal': 1})
+    config = replace(config, sampling=replace(config.sampling, legibility=policy))
+    manifest = _manifest(tmp_path, config)
+    image, annotations, provenance = source.generate_source(split='train', index=0, attempt=0, config=config)
+    annotation = build_annotation(image, annotations, provenance, split='train', sample_id='000000',
+                                  config_sha256=manifest['config_sha256'], attempt=0)
+    validate_annotation(annotation, manifest=manifest)
+    params = annotation['source']['rendering']['style_parameters']
+    records = params.get('symbol_legibility', {})
+    assert set(records) == expected
+    for kind in expected:
+        removed = records.pop(kind)
+        with pytest.raises(ValueError, match='symbol_legibility'):
+            validate_annotation(annotation, manifest=manifest)
+        records[kind] = removed
+    if 'font' in expected:
+        assert records['font']['minimum_glyph_height'] == policy.min_glyph_height
+        records['font']['minimum_met'] = False
+        with pytest.raises(ValueError, match='minimum status'):
+            validate_annotation(annotation, manifest=manifest)
+
+
+@pytest.mark.parametrize('design', [None, 'classic', 'circle', 'shaded', 'flower', 'cartoon_bomb'])
+def test_graphical_mine_measurement_required(design):
+    from cell_recognition.dataset.schema import _validate_symbol_legibility
+    from synthetic_scenes.minesweeper.renderer import render_visual_board
+
+    _, meta = render_visual_board([[11, 12, 13]], mine_design=design, cell_size=32,
+                                  legibility_capture_scale=(1., 1.))
+    params = meta['style_parameters']
+    records = params['symbol_legibility']
+    _validate_symbol_legibility(records, (1., 1.), params, None, True, True)
+    del records['mine']
+    with pytest.raises(ValueError, match='flag mine'):
+        _validate_symbol_legibility(records, (1., 1.), params, None, True, True)
+
+
 @pytest.mark.parametrize('probability', [0., 1.])
 def test_probability_uses_actual_capture_scale(monkeypatch, probability):
     _fake_pipeline(monkeypatch)

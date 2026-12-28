@@ -948,7 +948,11 @@ def _validate_symbol_legibility(record, capture_scale, params, height, symbols, 
     elif symbols and not native_policy:
         targets['font'] = (3., 5.)
     if symbols:
-        targets.update(flag=(3., 5.), mine=(5., 5.))
+        targets['flag'] = (3., 5.)
+        # Mirror the renderer's applicability rule for standalone dataset readers.
+        # Asterisk mines use the board font. Implicit designs are graphical.
+        if params.get('mine_design') != 'asterisk':
+            targets['mine'] = (5., 5.)
     _fields(record, ' '.join(targets), 'symbol_legibility')
     for kind, target in targets.items():
         item = record[kind]

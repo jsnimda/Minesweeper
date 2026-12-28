@@ -265,6 +265,27 @@ def test_asterisk_ignores_graphical_transforms(fit):
         assert image.tobytes() == explicit.tobytes()
 
 
+@pytest.mark.parametrize("height", [5., 8., 100.])
+def test_asterisk_preserves_digit_fitting_and_position(height):
+    from synthetic_scenes.dataset_statistics import legibility_categories
+    from synthetic_scenes.minesweeper.renderer import render_visual_board
+
+    options = dict(style="classic", cell_size=16, font_scale=.4, font_dx=.03, font_dy=-.02,
+                   font_sx=.9, font_sy=1.1, legibility_capture_scale=(1., 1.), minimum_glyph_height=height)
+    states = [[1, 2, 14, 11, 12, 13]]
+    graphical, reference = render_visual_board(states, mine_design="circle", **options)
+    image, meta = render_visual_board(states, mine_design="asterisk", **options)
+    params = meta["style_parameters"]
+    records = params["symbol_legibility"]
+    assert records["font"] == reference["style_parameters"]["symbol_legibility"]["font"]
+    assert records["font"]["minimum_met"] == (height != 100.)
+    assert image.crop((0, 0, 48, 16)).tobytes() == graphical.crop((0, 0, 48, 16)).tobytes()
+    categories = legibility_categories({"symbol_legibility_enabled": True}, params)
+    assert "flag_legibility" in categories
+    assert "mine_legibility" not in categories and "mine_enlarged" not in categories
+    assert categories["font_legibility"] == ("minimum unmet" if height == 100. else "minimum met")
+
+
 @pytest.mark.parametrize("design", ["classic", "circle", "shaded", "flower", "cartoon_bomb"])
 def test_graphical_mines_ignore_typography(design):
     from synthetic_scenes.minesweeper.renderer import render_visual_board
