@@ -1,6 +1,7 @@
 """Projected metallic mine in the reference's 512-unit coordinate system."""
 
 from dataclasses import dataclass
+from functools import lru_cache
 from math import atan2, cos, degrees, radians, sin, sqrt
 
 import numpy as np
@@ -180,12 +181,19 @@ _NEUTRAL = {cone: _cone_paints(cone, _GRAY) for cone in _PATHS}
 _SPHERE = _sphere_paints(_GRAY)
 
 
+@lru_cache(maxsize=1)
+def _colored_paints(body):
+    tones = _tones(body)
+    cones = {cone: _cone_paints(cone, tones) for cone in _PATHS}
+    return cones, _sphere_paints(tones)
+
+
 def draw_cone(canvas, cone, body=None):
-    _draw_cone(canvas, cone, None if body is None else _tones(body))
+    _draw_cone(canvas, cone, None if body is None else _colored_paints(body))
 
 
-def _draw_cone(canvas, cone, tones):
-    for paint in _NEUTRAL[cone] if tones is None else _cone_paints(cone, tones):
+def _draw_cone(canvas, cone, resources):
+    for paint in _NEUTRAL[cone] if resources is None else resources[0][cone]:
         canvas.drawPath(_PATHS[cone], paint)
 
 
@@ -231,8 +239,8 @@ _BODY_CLIP = skia.Path()
 _BODY_CLIP.addCircle(*BODY_CENTER, BODY_RADIUS)
 
 
-def _draw_sphere(canvas, tones=None):
-    primary, *reflections = _SPHERE if tones is None else _sphere_paints(tones)
+def _draw_sphere(canvas, resources=None):
+    primary, *reflections = _SPHERE if resources is None else resources[1]
     canvas.drawCircle(*BODY_CENTER, BODY_RADIUS, primary)
     _draw_shadows(canvas, contacts=False)
     for paint in reflections:
@@ -254,11 +262,11 @@ def _draw_shadows(canvas, *, contacts=True):
 
 def draw_layers(canvas, body=None, layers=4):
     """Draw the first N layers in reference coordinates."""
-    tones = None if body is None else _tones(body)
+    resources = None if body is None else _colored_paints(body)
     for cone in REAR_SPIKES:
-        _draw_cone(canvas, cone, tones)
+        _draw_cone(canvas, cone, resources)
     if layers >= 2:
-        _draw_sphere(canvas, tones)
+        _draw_sphere(canvas, resources)
         canvas.save()
         canvas.clipPath(_BODY_CLIP, doAntiAlias=True)
         for path, paint in _CONTACT:
@@ -266,10 +274,10 @@ def draw_layers(canvas, body=None, layers=4):
         canvas.restore()
     if layers >= 3:
         for cone in SILHOUETTE_SPIKES:
-            _draw_cone(canvas, cone, tones)
+            _draw_cone(canvas, cone, resources)
     if layers >= 4:
         for cone in FRONT_SPIKES:
-            _draw_cone(canvas, cone, tones)
+            _draw_cone(canvas, cone, resources)
 
 
 def draw_shaded_mine(canvas, size, body):

@@ -1,6 +1,7 @@
 """Small shared Skia drawing helpers. Colors are RGB hex strings."""
 
 import math
+from functools import lru_cache
 
 import skia
 
@@ -9,6 +10,7 @@ from .fonts import local_font_path, make_font, typeface_for
 from .defaults import FONT_DX, FONT_DY, FONT_SX, FONT_SY, FLAG_DEFAULTS, MINE_DEFAULTS
 
 
+@lru_cache(maxsize=512)
 def color(value: str):
     return skia.Color(*bytes.fromhex(value.lstrip('#')))
 

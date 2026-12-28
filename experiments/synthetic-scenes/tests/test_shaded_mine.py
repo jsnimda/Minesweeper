@@ -107,7 +107,7 @@ def test_shadows_stay_inside_sphere(body):
     surface = skia.Surface(512, 512)
     canvas = surface.getCanvas()
     canvas.clear(0)
-    metal._draw_sphere(canvas, None if body is None else metal._tones(body))
+    metal._draw_sphere(canvas, None if body is None else metal._colored_paints(body))
     before = surface.makeImageSnapshot().toarray()
     metal._draw_shadows(canvas, contacts=False)
     cast = surface.makeImageSnapshot().toarray()
@@ -142,3 +142,71 @@ def test_only_invariant_paints_are_shared():
     second = metal._sphere_paints(tones)
     assert first[0] is not second[0]
     assert first[1:] == second[1:] == metal._SPHERE[1:]
+
+
+@pytest.fixture
+def clean_caches():
+    from synthetic_scenes.minesweeper.drawing import color
+
+    color.cache_clear()
+    metal._colored_paints.cache_clear()
+    yield
+    color.cache_clear()
+    metal._colored_paints.cache_clear()
+
+
+def test_colored_paint_reuse(clean_caches):
+    cache = metal._colored_paints
+    body = "#476890"
+    first = cache(body)
+    canvas = skia.Surface(512, 512).getCanvas()
+    metal.draw_cone(canvas, metal.REAR_SPIKES[0], body)
+    metal.draw_layers(canvas, body, layers=2)
+    info = cache.cache_info()
+    assert (info.hits, info.misses, info.maxsize, info.currsize) == (2, 1, 1, 1)
+    metal.draw_layers(canvas)
+    metal.draw_cone(canvas, metal.REAR_SPIKES[0])
+    assert cache.cache_info() == info
+    assert cache(body) is first
+    assert cache("#ff0000") is not first
+    assert cache(body) is not first
+    assert cache.cache_info().misses == 3
+
+
+@pytest.mark.parametrize("layers", [None, 1, 2, 3, 4])
+def test_cached_pixels_after_color_changes(clean_caches, layers):
+    def pixels(body):
+        surface = skia.Surface(512, 512)
+        canvas = surface.getCanvas()
+        canvas.clear(0)
+        if layers is None:
+            metal.draw_cone(canvas, metal.REAR_SPIKES[0], body)
+        else:
+            metal.draw_layers(canvas, body, layers)
+        return surface.makeImageSnapshot().toarray().tobytes()
+
+    body = "#476890"
+    expected = pixels(body)
+    assert pixels(body) == expected
+    assert pixels(None) != expected
+    assert pixels(body) == expected
+    assert pixels("#ff0000") != expected
+    assert pixels(body) == expected
+
+
+def test_color_cache(clean_caches):
+    from synthetic_scenes.minesweeper.drawing import color
+
+    for value in ("#aBcDEF", "abcdef", "##ab cd ef", "abcdef80"):
+        assert color(value) == color.__wrapped__(value)
+        assert color(value) == skia.Color(*bytes.fromhex(value.lstrip("#")))
+    assert color.cache_info().hits == 4
+    for value in ("#xyz", "#123", "", "ff"):
+        with pytest.raises((ValueError, TypeError)) as original:
+            color.__wrapped__(value)
+        with pytest.raises(type(original.value)) as cached:
+            color(value)
+        assert cached.value.args == original.value.args
+    for index in range(513):
+        assert color(f"#{index:06x}") == skia.Color(0, index >> 8, index & 255)
+    assert color.cache_info().maxsize == color.cache_info().currsize == 512
