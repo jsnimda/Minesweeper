@@ -60,11 +60,11 @@ def test_style_distributions_and_independence():
     samples = [sample_style(rng, policy=STYLE_POLICY) for _ in range(20000)]
     modes = Counter(item["mode"] for item in samples)
     styles = Counter(item["style"] for item in samples)
-    assert abs(modes["default"] / len(samples) - .15) < .02
+    assert abs(modes["default"] / len(samples) - .20) < .02
     for name, weight in style_policy.BOARD_STYLE_WEIGHTS.items():
         assert abs(styles[name] / len(samples) - weight / 100) < .02
         selected = [item for item in samples if item["style"] == name]
-        assert abs(sum(item["mode"] == "default" for item in selected) / len(selected) - .15) < .03
+        assert abs(sum(item["mode"] == "default" for item in selected) / len(selected) - .20) < .03
         if name == "windows7":
             assert abs(sum(item["theme"] == "blue" for item in selected) / len(selected) - .5) < .03
             assert {item["theme"] for item in selected} == {"blue", "green"}

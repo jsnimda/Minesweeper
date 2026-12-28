@@ -53,7 +53,7 @@ def test_complete_palette_constraints_and_scopes(mode, colorfulness):
     }
     assert set(cross_measurements) == {"revealed", "mine_body"}
     assert all(
-        measurement.passed and measurement.value >= defaults.MIN_FOREGROUND_CONTRAST
+        measurement.passed and measurement.value >= defaults.EXTENDED_MIN_FOREGROUND_CONTRAST
         for measurement in cross_measurements.values()
     )
     scopes = color.build_color_scopes(mode=mode, colorfulness=colorfulness, policy=ColorPolicy())
@@ -193,16 +193,16 @@ def test_style_validation_and_default_parameters(style, monkeypatch):
     assert calls[0]["scopes"]["surface"].relative_chroma == (0.10, 0.35)
     assert calls[0]["scopes"]["surface"].gamut_aware
     assert calls[0]["scopes"]["foreground"].gamut_aware
-    assert calls[0]["scopes"]["foreground"].chroma == defaults.FOREGROUND_CHROMA_RANGE
+    assert calls[0]["scopes"]["foreground"].chroma == defaults.EXTENDED_FOREGROUND_RANGES["chroma"]
     if style == "classic":
         assert set(calls[0]["roles"]) & {"background", "covered", "revealed"} == {"covered"}
         assert len(calls[0]["constraints"]) == 8
-        assert all(c.min_ratio == defaults.MIN_FOREGROUND_CONTRAST for c in calls[0]["constraints"])
+        assert all(c.min_ratio == defaults.EXTENDED_MIN_FOREGROUND_CONTRAST for c in calls[0]["constraints"])
     else:
         assert len(calls[0]["constraints"]) == 11
         assert calls[0]["constraints"][0].min_ratio == defaults.MIN_BACKGROUND_SURFACE_CONTRAST
         assert calls[0]["constraints"][1].min_ratio == defaults.MIN_SURFACE_CONTRAST
-        assert calls[0]["constraints"][2].min_ratio == defaults.MIN_FOREGROUND_CONTRAST
+        assert calls[0]["constraints"][2].min_ratio == defaults.EXTENDED_MIN_FOREGROUND_CONTRAST
     assert not any(isinstance(c, ColorDistance) for c in calls[0]["constraints"])
 
 
@@ -278,11 +278,18 @@ def test_classic_shared_surface_and_foreground_constraints(mode, colorfulness):
 def test_named_appearance_mode_weights():
     from synthetic_scenes.sampling.constants.appearance import style
 
-    assert style.SAFE_APPEARANCE_MODE_WEIGHTS == {"default": 50, "mixed": 50}
-    assert style.EXTENDED_APPEARANCE_MODE_WEIGHTS == {"default": 15, "mixed": 85}
-    assert style.APPEARANCE_MODE_WEIGHTS == style.EXTENDED_APPEARANCE_MODE_WEIGHTS
-    for weights in (style.SAFE_APPEARANCE_MODE_WEIGHTS, style.EXTENDED_APPEARANCE_MODE_WEIGHTS):
-        assert sum(weights.values()) == 100
+    from synthetic_scenes.sampling.appearance.style import sample_style
+    from synthetic_scenes.sampling.policies.appearance.policy import AppearancePolicy
+
+    assert style.APPEARANCE_MODE_WEIGHTS == {"default": 20, "mixed": 80}
+    assert defaults.COLOR_MODE_WEIGHTS == {"light": 80, "dark": 20}
+    assert defaults.SURFACE_LIGHTNESS_RANGES == {"light": (.55, 1), "dark": (0, .50)}
+    for policy in (AppearancePolicy(), AppearancePolicy.safe(), AppearancePolicy.extended()):
+        assert policy.style.appearance_mode_weights == style.APPEARANCE_MODE_WEIGHTS
+        for draw, mode in ((0.199, "default"), (0.2, "mixed")):
+            rng = Random(0)
+            rng.random = lambda: draw
+            assert sample_style(rng, policy=policy.style)["mode"] == mode
 
 
 def test_shared_and_active_colorfulness():
@@ -292,46 +299,46 @@ def test_shared_and_active_colorfulness():
         "colorful": (0.35, 0.70),
         "vibrant": (0.70, 0.95),
     }
-    shared = defaults.SHARED_SURFACE_COLORFULNESS_DISTRIBUTION
+    shared = defaults.SURFACE_COLORFULNESS_DISTRIBUTION
     assert shared == {name: {"weight": 25, "relative_chroma": bounds} for name, bounds in ranges.items()}
     assert sum(item["weight"] for item in shared.values()) == 100
     active = ColorPolicy().surface_colorfulness_distribution
-    assert [item["weight"] for item in active.values()] == [25, 35, 30, 10]
+    assert [item["weight"] for item in active.values()] == [25, 25, 25, 25]
     assert {name: item["relative_chroma"] for name, item in active.items()} == ranges
 
 
 def test_semantic_foreground_ranges():
-    full = (0, 1)
-    hue = (0, 360)
-    assert defaults.EXTENDED_FOREGROUND_RANGES == (full, (0, 0.25), hue)
-    assert defaults.SAFE_FOREGROUND_RANGES == {
-        "digit": defaults.EXTENDED_FOREGROUND_RANGES,
-        "flag_fill": ((0.35, 0.75), (0.12, 0.25), (350, 45)),
-        "flag_ink": (full, (0, 0.04), hue),
-        "mine_body": (full, (0, 0.04), hue),
-        "question_mark": (full, (0, 0.15), hue),
-        "exploded_fill": ((0.45, 0.85), (0.12, 0.25), (350, 75)),
-        "wrong_flag_cross": ((0.35, 0.80), (0.12, 0.25), (350, 40)),
-        "starting_marker": (full, (0, 0.15), hue),
+    assert defaults.EXTENDED_FOREGROUND_RANGES == {
+        "lightness": (0, 1), "chroma": (0, .25), "hue": (0, 360),
     }
-    for lightness, chroma, angles in defaults.SAFE_FOREGROUND_RANGES.values():
-        ColorPolicy(foreground_lightness_range=lightness, foreground_chroma_range=chroma, hue_range=angles)
-        assert angles == hue or angles[0] > angles[1]
+    expected = {
+        "digit": ((0, 1), (0, .35), (0, 360)),
+        "flag_fill": ((.25, .85), (.08, .30), (345, 45)),
+        "flag_ink": ((0, 1), (0, .12), (0, 360)),
+        "mine_body": ((0, 1), (0, .08), (0, 360)),
+        "question_mark": ((0, 1), (0, .15), (0, 360)),
+        "exploded_fill": ((.30, .95), (.08, .30), (350, 75)),
+        "wrong_flag_cross": ((.25, .90), (.10, .30), (350, 40)),
+        "starting_marker": ((0, 1), (.10, .25), (120, 165)),
+    }
+    assert defaults.SAFE_FOREGROUND_RANGES.keys() == expected.keys()
+    for role, (lightness, chroma, hue) in expected.items():
+        assert defaults.SAFE_FOREGROUND_RANGES[role] == {
+            "lightness": lightness, "chroma": chroma, "hue": hue,
+        }
 
 
 def test_named_foreground_contrast():
     assert defaults.SAFE_MIN_FOREGROUND_CONTRAST == 3
-    assert defaults.SAFE_CHALLENGING_FOREGROUND_MIN_CONTRAST is None
-    assert defaults.EXTENDED_MIN_FOREGROUND_CONTRAST == defaults.MIN_FOREGROUND_CONTRAST == 2
-    assert defaults.EXTENDED_CHALLENGING_FOREGROUND_MIN_CONTRAST == defaults.CHALLENGING_FOREGROUND_MIN_CONTRAST == 1.5
+    assert defaults.EXTENDED_MIN_FOREGROUND_CONTRAST == 1.5
+    assert ColorPolicy() == ColorPolicy.extended()
 
 
 @pytest.mark.parametrize("factory", [ColorPolicy.safe, ColorPolicy.extended])
 def test_named_sampling(factory, monkeypatch):
     policy = factory()
-    assert policy.surface_colorfulness_distribution == defaults.SHARED_SURFACE_COLORFULNESS_DISTRIBUTION
-    assert policy.min_foreground_contrast == (3 if factory == ColorPolicy.safe else 2)
-    assert policy.challenging_foreground_min_contrast == (None if factory == ColorPolicy.safe else 1.5)
+    assert policy.surface_colorfulness_distribution == defaults.SURFACE_COLORFULNESS_DISTRIBUTION
+    assert policy.min_foreground_contrast == (3 if factory == ColorPolicy.safe else 1.5)
     calls = []
 
     def capture(**kwargs):
@@ -340,11 +347,16 @@ def test_named_sampling(factory, monkeypatch):
 
     monkeypatch.setattr(color, "generate_palette", capture)
     rng = Random(42)
-    for index, name in enumerate(defaults.SHARED_SURFACE_COLORFULNESS_DISTRIBUTION):
+    for index, name in enumerate(defaults.SURFACE_COLORFULNESS_DISTRIBUTION):
         for draw in (index * 25, index * 25 + 24):
             monkeypatch.setattr(rng, "randrange", lambda total: draw)
             result = color.sample_color_palette(rng=rng, style="flat", mode="light", policy=policy)
             assert result.colorfulness == name
+            assert calls[-1]["scopes"]["surface"].relative_chroma == policy.surface_colorfulness_distribution[name]["relative_chroma"]
+    assert len(calls) == 8
+    for constraint in calls[0]["constraints"]:
+        if constraint.first in defaults.SAFE_FOREGROUND_RANGES:
+            assert constraint.min_ratio == policy.min_foreground_contrast
     roles, scopes = calls[0]["roles"], calls[0]["scopes"]
     assert "starting_marker" not in roles and "starting_marker" not in scopes
     for role, bounds in defaults.SAFE_FOREGROUND_RANGES.items():
@@ -352,11 +364,12 @@ def test_named_sampling(factory, monkeypatch):
             continue
         scope = scopes[roles[role].scope]
         expected = bounds if factory == ColorPolicy.safe else defaults.EXTENDED_FOREGROUND_RANGES
-        assert (scope.lightness, scope.chroma, scope.hue) == expected
+        assert roles[role].scope == (role if factory == ColorPolicy.safe else "foreground")
+        assert {"lightness": scope.lightness, "chroma": scope.chroma, "hue": scope.hue} == expected
 
 
-@pytest.mark.parametrize("factory,attempts", [(ColorPolicy.safe, 1), (ColorPolicy.extended, 2)])
-def test_named_exhaustion(factory, attempts, monkeypatch):
+@pytest.mark.parametrize("factory", [ColorPolicy.safe, ColorPolicy.extended])
+def test_named_exhaustion(factory, monkeypatch):
     calls = []
 
     def fail(**kwargs):
@@ -366,68 +379,31 @@ def test_named_exhaustion(factory, attempts, monkeypatch):
     monkeypatch.setattr(color, "generate_palette", fail)
     with pytest.raises(SearchExhausted):
         color.sample_color_palette(rng=Random(42), style="flat", mode="light", policy=factory())
-    assert len(calls) == attempts
-    if attempts == 2:
-        first, second = calls
-        assert first["seed"] == second["seed"]
-        for before, after in zip(first["constraints"], second["constraints"]):
-            if before.first in defaults.SAFE_FOREGROUND_RANGES:
-                assert before.min_ratio == 2 and after.min_ratio == 1.5
-            else:
-                assert before == after
+    assert len(calls) == 1
 
 
-def test_extended_successful_relaxation(monkeypatch):
-    policy = ColorPolicy.extended()
-    options = dict(style="flat", mode="light", policy=policy, instrumentation=True)
-    assert not color.sample_color_palette(rng=Random(42), **options).relaxed
-
-    generate = color.generate_palette
-    calls = []
-    successful = []
-
-    def exhaust_once(**kwargs):
-        calls.append(kwargs)
-        if len(calls) == 1:
-            raise SearchExhausted("exhausted", Diagnostics(1, 256, 0, 0, 500, 500))
-        successful.append(generate(**kwargs))
-        return successful[-1]
-
-    monkeypatch.setattr(color, "generate_palette", exhaust_once)
+@pytest.mark.parametrize("factory", [ColorPolicy.safe, ColorPolicy.extended])
+@pytest.mark.parametrize("mode", ["light", "dark"])
+def test_named_real_palettes(factory, mode):
+    policy = factory()
+    options = dict(style="flat", mode=mode, policy=policy)
     result = color.sample_color_palette(rng=Random(42), **options)
-    first, retry = calls
-    assert first["seed"] == retry["seed"]
-    assert first["instrumentation"] and retry["instrumentation"]
-    assert len(first["constraints"]) == len(retry["constraints"])
-    for before, after in zip(first["constraints"], retry["constraints"]):
-        if isinstance(before, Contrast) and before.first in defaults.SAFE_FOREGROUND_RANGES:
-            assert before.min_ratio == 2
-            assert after == color.replace(before, min_ratio=1.5)
-        else:
-            assert after == before
-    assert result.relaxed
-    assert result.colors == successful[0].colors
-    assert result.measurements == successful[0].measurements
-    assert all(m.passed for m in result.measurements)
-    assert result.diagnostics == successful[0].diagnostics
-
-
-def test_safe_wrapped_hues_and_contrast():
-    policy = ColorPolicy.safe()
-    result = color.sample_color_palette(rng=Random(42), style="flat", mode="dark", policy=policy)
-    scopes = color.build_color_scopes(mode="dark", colorfulness=result.colorfulness, policy=policy)
-    for role, scope in scopes.items():
-        if role in result.colors:
-            assert all(scope_contains(scope, rgb) for rgb in result.colors[role])
-    assert not result.relaxed
-    assert all(m.value >= 3 for m in result.measurements if m.first[0] in policy.foreground_ranges)
+    assert result == color.sample_color_palette(rng=Random(42), **options)
+    scopes = color.build_color_scopes(mode=mode, colorfulness=result.colorfulness, policy=policy)
+    assert "starting_marker" not in result.colors
+    for role in defaults.SAFE_FOREGROUND_RANGES.keys() - {"starting_marker"}:
+        assert all(scope_contains(scopes.get(role, scopes["foreground"]), rgb) for rgb in result.colors[role])
+    for m in result.measurements:
+        assert m.passed
+        if m.first[0] in defaults.SAFE_FOREGROUND_RANGES:
+            assert m.value >= policy.min_foreground_contrast
 
 
 @pytest.mark.parametrize("kwargs", [
     {"foreground_ranges": {"unknown": defaults.EXTENDED_FOREGROUND_RANGES}},
-    {"foreground_ranges": {"flag_fill": ((0, 1), (0, 1), (361, 45))}},
-    {"challenging_foreground_min_contrast": 3},
-    {"challenging_foreground_min_contrast": False},
+    {"foreground_ranges": {"flag_fill": {**defaults.EXTENDED_FOREGROUND_RANGES, "hue": (361, 45)}}},
+    {"foreground_ranges": {"digit": {"lightness": (0, 1)}}},
+    {"foreground_ranges": {"digit": ((0, 1), (0, 1), (0, 360))}},
 ])
 def test_invalid_semantic_policy(kwargs):
     with pytest.raises(ValueError):

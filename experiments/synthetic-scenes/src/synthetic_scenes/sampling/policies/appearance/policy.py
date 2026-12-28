@@ -3,7 +3,6 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass, field
 
-from synthetic_scenes.sampling.constants.appearance import style
 from synthetic_scenes.sampling.policies.appearance.color import ColorPolicy
 from synthetic_scenes.sampling.policies.appearance.font import FontPolicy
 from synthetic_scenes.sampling.policies.appearance.flag import FlagPolicy
@@ -26,18 +25,13 @@ class AppearancePolicy:
     @classmethod
     def safe(cls):
         return cls(
-            style=StylePolicy(appearance_mode_weights=style.SAFE_APPEARANCE_MODE_WEIGHTS),
             color=ColorPolicy.safe(),
             font=FontPolicy.safe(),
         )
 
     @classmethod
     def extended(cls):
-        return cls(
-            style=StylePolicy(appearance_mode_weights=style.EXTENDED_APPEARANCE_MODE_WEIGHTS),
-            color=ColorPolicy.extended(),
-            font=FontPolicy.extended(),
-        )
+        return cls()
 
     def __post_init__(self):
         for name, cls in (("style", StylePolicy), ("surface", SurfacePolicy), ("color", ColorPolicy), ("font", FontPolicy),

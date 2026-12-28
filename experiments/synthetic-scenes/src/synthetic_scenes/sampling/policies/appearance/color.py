@@ -15,47 +15,33 @@ class ColorPolicy:
     color_mode_weights: dict[str, float] = field(default_factory=lambda: dict(color.COLOR_MODE_WEIGHTS))
     surface_lightness_ranges: dict[str, tuple[float, float]] = field(default_factory=lambda: deepcopy(color.SURFACE_LIGHTNESS_RANGES))
     surface_colorfulness_distribution: dict = field(default_factory=lambda: deepcopy(color.SURFACE_COLORFULNESS_DISTRIBUTION))
-    foreground_lightness_range: tuple[float, float] = color.FOREGROUND_LIGHTNESS_RANGE
-    foreground_chroma_range: tuple[float, float] = color.FOREGROUND_CHROMA_RANGE
-    hue_range: tuple[float, float] = color.COLOR_HUE_RANGE
+    foreground_lightness_range: tuple[float, float] = color.EXTENDED_FOREGROUND_RANGES["lightness"]
+    foreground_chroma_range: tuple[float, float] = color.EXTENDED_FOREGROUND_RANGES["chroma"]
+    hue_range: tuple[float, float] = color.EXTENDED_FOREGROUND_RANGES["hue"]
     min_background_surface_contrast: float = color.MIN_BACKGROUND_SURFACE_CONTRAST
     min_surface_contrast: float = color.MIN_SURFACE_CONTRAST
-    min_foreground_contrast: float = color.MIN_FOREGROUND_CONTRAST
+    min_foreground_contrast: float = color.EXTENDED_MIN_FOREGROUND_CONTRAST
     min_background_revealed_contrast: float | None = color.MIN_BACKGROUND_REVEALED_CONTRAST
     min_digit_distance: float | None = None
     budget: SearchBudget | None = None
 
-    # None preserves legacy absolute proposals for old saved profiles and
-    # enables gamut-aware proposals for the new relative profiles.
-    gamut_aware: bool | None = None
-
-    foreground_ranges: dict[str, tuple] = field(default_factory=dict)
-    challenging_foreground_min_contrast: float | None = None
+    gamut_aware: bool = True
+    foreground_ranges: dict[str, dict] = field(default_factory=dict)
 
     @classmethod
     def safe(cls):
         return cls(
-            surface_colorfulness_distribution=color.SHARED_SURFACE_COLORFULNESS_DISTRIBUTION,
             foreground_ranges=color.SAFE_FOREGROUND_RANGES,
             min_foreground_contrast=color.SAFE_MIN_FOREGROUND_CONTRAST,
-            challenging_foreground_min_contrast=color.SAFE_CHALLENGING_FOREGROUND_MIN_CONTRAST,
         )
 
     @classmethod
     def extended(cls):
-        lightness, chroma, hue = color.EXTENDED_FOREGROUND_RANGES
-        return cls(
-            surface_colorfulness_distribution=color.SHARED_SURFACE_COLORFULNESS_DISTRIBUTION,
-            foreground_lightness_range=lightness,
-            foreground_chroma_range=chroma,
-            hue_range=hue,
-            min_foreground_contrast=color.EXTENDED_MIN_FOREGROUND_CONTRAST,
-            challenging_foreground_min_contrast=color.EXTENDED_CHALLENGING_FOREGROUND_MIN_CONTRAST,
-        )
+        return cls()
 
     def __post_init__(self):
-        if self.gamut_aware is not None and type(self.gamut_aware) is not bool:
-            raise ValueError("gamut_aware must be a boolean or None")
+        if type(self.gamut_aware) is not bool:
+            raise ValueError("gamut_aware must be a boolean")
         validate_weights(self.color_mode_weights, set(color.COLOR_MODE_WEIGHTS), "color_mode_weights")
         object.__setattr__(self, "color_mode_weights", dict(self.color_mode_weights))
         if not isinstance(self.surface_lightness_ranges, Mapping) or set(self.surface_lightness_ranges) != {"light", "dark"}:
@@ -95,27 +81,19 @@ class ColorPolicy:
             raise ValueError("Invalid foreground roles")
         ranges = {}
         for role, bounds in self.foreground_ranges.items():
-            if not isinstance(bounds, (tuple, list)) or len(bounds) != 3:
+            if not isinstance(bounds, Mapping) or set(bounds) != {"lightness", "chroma", "hue"}:
                 raise ValueError(f"Invalid foreground ranges: {role}")
-            ranges[role] = (
-                _range(bounds[0], role, 1),
-                _range(bounds[1], role, math.inf),
-                _range(bounds[2], role, 360, ordered=False),
-            )
+            ranges[role] = {
+                "lightness": _range(bounds["lightness"], role, 1),
+                "chroma": _range(bounds["chroma"], role, math.inf),
+                "hue": _range(bounds["hue"], role, 360, ordered=False),
+            }
         object.__setattr__(self, "foreground_ranges", ranges)
-        if self.challenging_foreground_min_contrast is not None:
-            _number(self.challenging_foreground_min_contrast, "challenging_foreground_min_contrast",
-                    1, self.min_foreground_contrast)
         if self.min_digit_distance is not None:
             _number(self.min_digit_distance, "min_digit_distance", 0, math.inf)
         if self.budget is None:
-            # Smaller batches for relative profiles: retain headroom above the
-            # 64-candidate pool without oversampling the gamut boundary.
-            # Absolute profiles keep their historical default; explicit saved
-            # budgets always take precedence for reproducibility.
-            batch_size = 96 if all("relative_chroma" in item for item in distribution.values()) else 256
             object.__setattr__(self, "budget", SearchBudget(
-                candidate_pool_size=64, candidate_batch_size=batch_size,
+                candidate_pool_size=64, candidate_batch_size=96,
                 generation_attempts=4096, search_steps=500, pool_retries=3))
         if isinstance(self.budget, Mapping):
             object.__setattr__(self, "budget", SearchBudget(**self.budget))

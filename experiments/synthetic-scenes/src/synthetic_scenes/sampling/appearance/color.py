@@ -12,7 +12,6 @@ from synthetic_scenes.color.palette import (
     Contrast,
     Diagnostics,
     Measurement,
-    SearchExhausted,
     generate_palette,
 )
 from synthetic_scenes.sampling.policies.appearance.color import ColorPolicy
@@ -28,7 +27,6 @@ class MixedColorPalette:
     colors: Mapping[str, tuple[tuple[int, int, int], ...]]
     measurements: tuple[Measurement, ...]
     diagnostics: Diagnostics
-    relaxed: bool = False
 
 
 def build_color_scopes(*, mode, colorfulness, policy: ColorPolicy):
@@ -39,26 +37,25 @@ def build_color_scopes(*, mode, colorfulness, policy: ColorPolicy):
         raise ValueError(f"Unknown surface colorfulness: {colorfulness}")
     profile = policy.surface_colorfulness_distribution[colorfulness]
     relative = profile.get("relative_chroma")
-    gamut_aware = relative is not None or policy.gamut_aware is True
     max_chroma = 0.4 if relative is not None else profile["max_chroma"][mode]
     scopes = {
         "surface": ColorScope(
             lightness=tuple(policy.surface_lightness_ranges[mode]),
             chroma=(0.0, max_chroma),
-            gamut_aware=gamut_aware,
+            gamut_aware=policy.gamut_aware,
             relative_chroma=relative,
             hue=tuple(policy.hue_range),
         ),
         "foreground": ColorScope(
             lightness=tuple(policy.foreground_lightness_range),
             chroma=tuple(policy.foreground_chroma_range),
-            gamut_aware=gamut_aware,
+            gamut_aware=policy.gamut_aware,
             hue=tuple(policy.hue_range),
         ),
     }
-    for role, (lightness, chroma, hue) in policy.foreground_ranges.items():
+    for role, bounds in policy.foreground_ranges.items():
         if role != "starting_marker":
-            scopes[role] = ColorScope(lightness=lightness, chroma=chroma, hue=hue, gamut_aware=gamut_aware)
+            scopes[role] = ColorScope(**bounds, gamut_aware=policy.gamut_aware)
     return scopes
 
 
@@ -137,22 +134,11 @@ def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, color
         )
     else:
         solver_constraints = constraints
-    options = dict(seed=rng.getrandbits(64), scopes=scopes, roles=roles,
-                   budget=policy.budget, instrumentation=instrumentation)
-    relaxed = False
-    try:
-        result = generate_palette(constraints=solver_constraints, **options)
-    except SearchExhausted:
-        minimum = policy.challenging_foreground_min_contrast
-        if minimum is None or minimum == policy.min_foreground_contrast:
-            raise
-        relaxed = True
-        relaxed_constraints = tuple(
-            replace(c, min_ratio=minimum)
-            if isinstance(c, Contrast) and c.first in foreground_roles else c
-            for c in solver_constraints
-        )
-        result = generate_palette(constraints=relaxed_constraints, **options)
+    seed = rng.getrandbits(64)
+    result = generate_palette(
+        seed=seed, scopes=scopes, roles=roles, constraints=solver_constraints,
+        budget=policy.budget, instrumentation=instrumentation,
+    )
     colors, measurements = result.colors, result.measurements
     if style == "classic":
         colors = MappingProxyType({**colors, "background": colors["covered"], "revealed": colors["covered"]})
@@ -169,5 +155,4 @@ def sample_color_palette(*, rng: Random, style, mode, policy: ColorPolicy, color
         colors=colors,
         measurements=measurements,
         diagnostics=result.diagnostics,
-        relaxed=relaxed,
     )

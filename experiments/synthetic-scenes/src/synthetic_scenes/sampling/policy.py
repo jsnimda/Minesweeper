@@ -37,16 +37,7 @@ class SamplingPolicy:
             object.__setattr__(self, name, value)
 
     def to_dict(self):
-        appearance = asdict(self.appearance)
-        # Keep old absolute-policy snapshots and fingerprints unchanged. The
-        # profile shape itself identifies the default proposal strategy.
-        if appearance["color"]["gamut_aware"] is None:
-            del appearance["color"]["gamut_aware"]
-        color = appearance["color"]
-        if not color["foreground_ranges"] and color["challenging_foreground_min_contrast"] is None:
-            del color["foreground_ranges"]
-            del color["challenging_foreground_min_contrast"]
-        return {"appearance": appearance, "board": self.board.to_dict(),
+        return {"appearance": asdict(self.appearance), "board": self.board.to_dict(),
                 "gameplay": self.gameplay.to_dict(), "game_ui": self.game_ui.to_dict(),
                 "desktop": self.desktop.to_dict(), "capture": self.capture.to_dict(),
                 "legibility": asdict(self.legibility)}

@@ -1,16 +1,7 @@
-# Appearance mode and board style.
-
-SAFE_APPEARANCE_MODE_WEIGHTS = {
-    "default": 50,
-    "mixed": 50,
+APPEARANCE_MODE_WEIGHTS = {
+    "default": 20,
+    "mixed": 80,
 }
-
-EXTENDED_APPEARANCE_MODE_WEIGHTS = {
-    "default": 15,
-    "mixed": 85,
-}
-
-APPEARANCE_MODE_WEIGHTS = EXTENDED_APPEARANCE_MODE_WEIGHTS
 
 BOARD_STYLE_WEIGHTS = {
     "classic": 20,
