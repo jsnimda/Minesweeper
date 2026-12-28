@@ -11,9 +11,9 @@ from synthetic_scenes.schema import GameAppearance
 EXPECTED = {
     'classic': ('Arimo', True),
     'windows7': ('Open Sans', False),
-    'microsoft': ('Inter', True),
+    'microsoft': ('Carlito', True),
     'google': ('Roboto', True),
-    'flat': ('Noto Sans', True),
+    'flat': ('Inter', True),
     'rounded': ('Nunito', True),
 }
 

@@ -62,7 +62,7 @@ FONT_DEFAULTS = {
         "font_scale": .72,
     },
     "microsoft": {
-        "font_family": "Inter",
+        "font_family": "Carlito",
         "bold": True,
         "font_scale": .72,
     },
@@ -72,7 +72,7 @@ FONT_DEFAULTS = {
         "font_scale": .72,
     },
     "flat": {
-        "font_family": "Noto Sans",
+        "font_family": "Inter",
         "bold": True,
         "font_scale": .72,
     },
