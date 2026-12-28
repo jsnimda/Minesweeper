@@ -6,7 +6,7 @@ from functools import lru_cache
 import skia
 
 from ..color.hex import _mix_encoded as mix
-from .fonts import local_font_path, make_font, typeface_for
+from .fonts import local_font_path, make_font, tight_glyph_bounds, typeface_for
 from .defaults import FONT_DX, FONT_DY, FONT_SX, FONT_SY, FLAG_DEFAULTS, MINE_DEFAULTS
 
 
@@ -73,11 +73,15 @@ def font_for(family, size, bold=True):
 
 
 def text(canvas, value, cx, cy, font, fill):
-    bounds = skia.Rect()
-    font.measureText(value, bounds=bounds)
+    if len(value) == 1:
+        left, top, right, bottom = tight_glyph_bounds(font, value)
+    else:
+        bounds = skia.Rect()
+        font.measureText(value, bounds=bounds)
+        left, top, right, bottom = bounds.left(), bounds.top(), bounds.right(), bounds.bottom()
 
-    x = cx - (bounds.left() + bounds.right()) / 2
-    y = cy - (bounds.top() + bounds.bottom()) / 2
+    x = cx - (left + right) / 2
+    y = cy - (top + bottom) / 2
     paint = skia.Paint(Color=color(fill), AntiAlias=True)
     canvas.drawString(value, x, y, font, paint)
 

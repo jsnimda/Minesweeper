@@ -52,7 +52,8 @@ def test_invalid_capture_scale(scale):
 def test_font_measurement_and_native_constraint():
     skia = pytest.importorskip('skia')
     from synthetic_scenes.minesweeper.legibility import fit_font
-    factory = lambda pixels: skia.Font(None, pixels)
+    from synthetic_scenes.minesweeper.fonts import make_font
+    factory = lambda pixels: make_font(None, pixels)
     original = factory(8*.6)
     result, record = fit_font(factory, size=8, scale=.6, sx=.9, sy=.9, dx=0, dy=0,
                               capture_scale=(2., 2.), elevation=1., minimum_glyph_height=5.)
@@ -61,25 +62,13 @@ def test_font_measurement_and_native_constraint():
     assert record['within_safe_extent'] or record['multiplier'] == 1.
 
 
-def test_font_correction_with_measured_bounds(monkeypatch):
-    # Oversized small-size metrics are used only for the drawing origin.
-    import sys
-    from types import SimpleNamespace
+def test_font_correction_with_measured_bounds():
     from synthetic_scenes.minesweeper.legibility import fit_font
 
-    class Bounds:
-        def left(self): return -self.w / 2
-        def right(self): return self.w / 2
-        def top(self): return -self.h / 2
-        def bottom(self): return self.h / 2
-
     class Font:
-        def __init__(self, pixels): self.pixels = pixels
-        def measureText(self, char, *, bounds):
-            bounds.w = self.pixels * 1.5
-            bounds.h = self.pixels * 1.5
+        def __init__(self, pixels):
+            self.pixels = pixels
 
-    monkeypatch.setitem(sys.modules, "skia", SimpleNamespace(Rect=Bounds))
     outlines = ((-.125, -.35, .125, .35),) + ((-.25, -.35, .25, .35),) * 8
     options = dict(scale=.6, sx=1., sy=1., dx=0., dy=0., capture_scale=(1., 1.),
                    elevation=1., minimum_glyph_height=5., outline_bounds=outlines)
@@ -111,16 +100,10 @@ def test_font_correction_with_measured_bounds(monkeypatch):
     _, elevated = fit_font(Font, size=10, **(options | {"elevation": .8}))
     assert elevated["native_dimensions"][1] == pytest.approx(5.)
 
-    # A shifted text metric origin can make the geometric candidate unsafe.
-    class ShiftedFont(Font):
-        def measureText(self, char, *, bounds):
-            super().measureText(char, bounds=bounds)
-            bounds.top = lambda: -bounds.h / 2 + self.pixels * .2
-            bounds.bottom = lambda: bounds.h / 2 + self.pixels * .2
-
-    _, shifted = fit_font(ShiftedFont, size=8, **options)
-    assert 1. < shifted["multiplier"] < record["multiplier"]
-    assert shifted["within_safe_extent"] and not shifted["minimum_met"]
+    # Translating the outlines changes the drawing origin but not containment.
+    translated = tuple((l + .3, t - .2, r + .3, b - .2) for l, t, r, b in outlines)
+    _, shifted = fit_font(Font, size=8, **(options | {"outline_bounds": translated}))
+    assert shifted["multiplier"] == pytest.approx(record["multiplier"])
 
 
 def test_normalized_outline_cache_is_per_font_face(monkeypatch):
@@ -133,12 +116,6 @@ def test_normalized_outline_cache_is_per_font_face(monkeypatch):
     class ReferenceFont:
         def __init__(self, bold):
             self.bold = bold
-
-        def setHinting(self, hinting):
-            assert hinting == 0
-
-        def setEmbeddedBitmaps(self, enabled):
-            assert not enabled
 
         def unicharToGlyph(self, value):
             return value
@@ -153,7 +130,6 @@ def test_normalized_outline_cache_is_per_font_face(monkeypatch):
         calls.append((family, pixels, bold))
         return ReferenceFont(bold)
 
-    monkeypatch.setitem(sys.modules, "skia", SimpleNamespace(FontHinting=SimpleNamespace(kNone=0)))
     monkeypatch.setitem(sys.modules, "synthetic_scenes.minesweeper.drawing", SimpleNamespace(font_for=font_for))
     legibility.normalized_glyph_bounds.cache_clear()
     try:
@@ -189,3 +165,58 @@ def test_native_board_glyphs_independent_of_capture():
     assert plain["effective_scale"] == pytest.approx(record["effective_scale"] * .95)
     _, disabled = render_visual_board(cells, legibility_capture_scale=(.5, .5))
     assert set(disabled["style_parameters"]["symbol_legibility"]) == {"flag", "mine"}
+
+
+@pytest.mark.usefixtures("prepared_fonts")
+@pytest.mark.parametrize("glyph", ["2", "?", "*"])
+@pytest.mark.parametrize("transform", [(1., 1., 0., 0.), (1.15, .9, .05, -.05)])
+def test_centered_board_outline(glyph, transform):
+    import skia
+    from synthetic_scenes.minesweeper.drawing import font_for, font_text
+    from synthetic_scenes.minesweeper.legibility import fit_font, FONT_GLYPHS
+
+    sx, sy, dx, dy = transform
+    font, fit = fit_font(lambda size: font_for("Arimo", size, False),
+                         size=10, scale=.72, sx=sx, sy=sy, dx=dx, dy=dy,
+                         minimum_glyph_height=8., elevation=1.)
+    assert font.isSubpixel() and not font.isBaselineSnap()
+    assert FONT_GLYPHS == "12345678?"
+
+    class Canvas:
+        def save(self): pass
+        def restore(self): pass
+        def translate(self, x, y): self.center = (x, y)
+        def scale(self, x, y): self.scale_values = (x, y)
+        def drawString(self, value, x, y, selected, paint):
+            assert value == glyph and selected is font
+            self.origin = x, y
+
+    canvas = Canvas()
+    canvas.center = (0., 0.)
+    canvas.scale_values = (1., 1.)
+    font_text(canvas, glyph, 5., 5., font, "#000000", 10, *transform)
+    x, y = canvas.origin
+    bounds = font.getPath(font.unicharToGlyph(ord(glyph))).computeTightBounds()
+    assert canvas.scale_values == (sx, sy)
+    assert canvas.center[0] + sx * (x + bounds.centerX()) == pytest.approx(5 + 10 * dx)
+    assert canvas.center[1] + sy * (y + bounds.centerY()) == pytest.approx(5 + 10 * dy)
+    if glyph == "2" and sx == 1.:
+        assert x % 1 and y % 1
+        surface = skia.Surface(10, 10)
+        surface.getCanvas().clear(0)
+        font_text(surface.getCanvas(), glyph, 5., 5., font, "#000000", 10)
+        rows = surface.makeImageSnapshot().toarray()[:, :, 3].any(axis=1).nonzero()[0]
+        assert rows[0] <= 9 - rows[-1]
+    if glyph in FONT_GLYPHS and fit["within_safe_extent"]:
+        assert bounds.width() * sx / 2 + abs(10 * dx) <= 4.501
+        assert bounds.height() * sy / 2 + abs(10 * dy) <= 4.501
+
+
+def test_missing_board_outline():
+    from synthetic_scenes.minesweeper.fonts import tight_glyph_bounds
+
+    class Font:
+        def unicharToGlyph(self, code): return 0
+
+    with pytest.raises(ValueError, match="No outline"):
+        tight_glyph_bounds(Font(), "*")

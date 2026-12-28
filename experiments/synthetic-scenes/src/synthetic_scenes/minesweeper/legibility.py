@@ -46,25 +46,10 @@ FONT_GLYPHS = "12345678?"
 
 def _measure_normalized_outlines(font, glyphs=FONT_GLYPHS):
     """Measure immutable, tight outline rectangles at the reference em size."""
-    import skia
+    from .fonts import tight_glyph_bounds
 
-    font.setHinting(skia.FontHinting.kNone)
-    font.setEmbeddedBitmaps(False)
-    result = []
-    for char in glyphs:
-        glyph = font.unicharToGlyph(ord(char))
-        path = font.getPath(glyph) if glyph else None
-        if path is None or path.isEmpty():
-            raise ValueError(f"No outline for required glyph {char!r}")
-        rect = path.computeTightBounds()
-        bounds = tuple(v / REFERENCE_EM for v in (
-            rect.left(), rect.top(), rect.right(), rect.bottom(),
-        ))
-        left, top, right, bottom = bounds
-        if not all(math.isfinite(v) for v in bounds) or right <= left or bottom <= top:
-            raise ValueError(f"Invalid outline bounds for required glyph {char!r}")
-        result.append(bounds)
-    return tuple(result)
+    return tuple(tuple(v / REFERENCE_EM for v in tight_glyph_bounds(font, char))
+                 for char in glyphs)
 
 
 @cache
@@ -83,8 +68,6 @@ def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, minimum_glyph_height,
     native height; containment is checked in the cell-local coordinates before
     its vertical transform. Bounds estimate geometry, not raster visibility.
     """
-    import skia
-
     if outline_bounds is None:
         # Standalone diagnostic callers may provide a custom font factory.
         # The board renderer passes cached metrics for its resolved face.
@@ -98,47 +81,12 @@ def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, minimum_glyph_height,
     native_height = min(heights) * elevation
     offset = (dx * size, dy * size)
     required = max(1., minimum_glyph_height / native_height) if native_height > 0 else 1.
-    cap = _safe_multiplier(size, (max(widths) / 2, max(heights) / 2), offset)
-
-    def positioned_font(multiplier):
-        pixels = em * multiplier
-        font = font_factory(pixels)
-        # font_text() centers using measureText(), so use that same origin,
-        # but test the outline extent rather than its inflated metric box.
-        limit = MAX_EXTENT * size / 2 + 1e-7
-        for char, (left, top, right, bottom) in zip(FONT_GLYPHS, outline_bounds, strict=True):
-            rect = skia.Rect()
-            font.measureText(char, bounds=rect)
-            cx = (rect.left() + rect.right()) / 2
-            cy = (rect.top() + rect.bottom()) / 2
-            xs = (offset[0] + (left * pixels - cx) * sx,
-                  offset[0] + (right * pixels - cx) * sx)
-            ys = (offset[1] + (top * pixels - cy) * sy,
-                  offset[1] + (bottom * pixels - cy) * sy)
-            if not all(abs(v) <= limit for v in (*xs, *ys)):
-                return font, False
-        return font, True
-
-    multiplier = 1.
-    font, safe = positioned_font(multiplier)
-    candidate = min(required, cap, 4.)
-    if candidate > 1. and safe:
-        corrected, contained = positioned_font(candidate)
-        if contained:
-            multiplier, font = candidate, corrected
-        else:
-            # Only the safety check needs refinement: hinting may change the
-            # metric-based drawing origin as the font size changes. Retain the
-            # last verified safe size, never shrink or accept an unsafe increase.
-            low, high = 1., candidate
-            for _ in range(8):
-                mid = (low + high) / 2
-                corrected, contained = positioned_font(mid)
-                if contained:
-                    low, font = mid, corrected
-                else:
-                    high = mid
-            multiplier = low
+    # Each outline is centered on the displaced cell center before elevation.
+    half_extents = max(widths) / 2, max(heights) / 2
+    safe = _safe(size, half_extents, offset)
+    cap = _safe_multiplier(size, half_extents, offset)
+    multiplier = min(required, cap, 4.) if safe else 1.
+    font = font_factory(em * multiplier)
     native = (min(widths) * multiplier, native_height * multiplier)
     return font, {
         'multiplier': multiplier, 'sampled_scale': scale, 'effective_scale': scale * multiplier,

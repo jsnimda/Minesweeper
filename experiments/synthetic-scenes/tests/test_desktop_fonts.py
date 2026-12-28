@@ -38,6 +38,12 @@ def test_desktop_font_uses_local_face_and_fresh_font(monkeypatch):
         def setEmbeddedBitmaps(self, enabled):
             self.embedded_bitmaps = enabled
 
+        def setSubpixel(self, enabled):
+            self.subpixel = enabled
+
+        def setBaselineSnap(self, enabled):
+            self.baseline_snap = enabled
+
     monkeypatch.setattr(fonts.skia, 'Font', Font)
     first = desktop_fonts.desktop_font('browser', 13)
     second = desktop_fonts.desktop_font('document_editor', 17, bold=True)
@@ -48,6 +54,8 @@ def test_desktop_font_uses_local_face_and_fresh_font(monkeypatch):
     for font in (first, second):
         assert font.hinting == fonts.skia.FontHinting.kNone
         assert font.embedded_bitmaps is False
+        assert font.subpixel is True
+        assert font.baseline_snap is False
 
 
 

@@ -58,8 +58,6 @@ def _colon_dot_dimensions(family, bold):
     from .drawing import font_for
 
     font = font_for(family, REFERENCE_EM, bold)
-    font.setHinting(skia.FontHinting.kNone)
-    font.setEmbeddedBitmaps(False)
     glyph = font.unicharToGlyph(ord(':'))
     path = font.getPath(glyph) if glyph else None
     if path is None or path.isEmpty():

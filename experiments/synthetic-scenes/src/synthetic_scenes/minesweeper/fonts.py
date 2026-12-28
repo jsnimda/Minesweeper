@@ -1,3 +1,4 @@
+import math
 from functools import cache
 from pathlib import Path
 
@@ -13,12 +14,29 @@ def make_font(face, size):
     """Create a fresh outline font with a shared rasterization policy.
 
     Disable hinting to preserve glyph geometry under nonuniform transforms,
-    including on the FreeType backend. Leave edging to the drawing caller.
+    including on the FreeType backend. Use outlines and allow fractional
+    origins on both axes without baseline snapping. Callers select edging.
     """
     font = skia.Font(face, size)
     font.setHinting(skia.FontHinting.kNone)
     font.setEmbeddedBitmaps(False)
+    font.setSubpixel(True)
+    font.setBaselineSnap(False)
     return font
+
+
+def tight_glyph_bounds(font, char):
+    """Return the required glyph's vector bounds relative to its drawing origin."""
+    glyph = font.unicharToGlyph(ord(char))
+    path = font.getPath(glyph) if glyph else None
+    if path is None or path.isEmpty():
+        raise ValueError(f"No outline for required glyph {char!r}")
+    rect = path.computeTightBounds()
+    bounds = rect.left(), rect.top(), rect.right(), rect.bottom()
+    left, top, right, bottom = bounds
+    if not all(math.isfinite(v) for v in bounds) or right <= left or bottom <= top:
+        raise ValueError(f"Invalid outline bounds for required glyph {char!r}")
+    return bounds
 
 
 def _axes(face):
