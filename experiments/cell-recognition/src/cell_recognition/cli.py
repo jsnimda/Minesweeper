@@ -56,6 +56,17 @@ def build_parser():
     generate.add_argument("--max-attempts", type=positive, default=30)
     generate.add_argument("--progress", action=argparse.BooleanOptionalAction, default=True)
 
+    atlas = commands.add_parser("generate-content", help="Generate independent Safe training cell atlases")
+    atlas.add_argument("--dataset-root", type=Path, required=True, help="Safe board reference")
+    atlas.add_argument("--atlas-root", type=Path, required=True)
+    atlas.add_argument("--cells", type=positive, default=4721040)
+    atlas.add_argument("--seed", type=nonnegative, default=20261229)
+    atlas.add_argument("--workers", type=positive, default=os.process_cpu_count() or 1)
+    atlas.add_argument("--width", type=positive, default=512)
+    atlas.add_argument("--height", type=positive, default=512)
+    atlas.add_argument("--max-attempts", type=positive, default=128)
+    atlas.add_argument("--progress", action=argparse.BooleanOptionalAction, default=True)
+
     validate = commands.add_parser("validate", help="Validate and inspect an existing dataset without modifying it")
     validate.add_argument("--preset", choices=tuple(PRESETS), default="smoke")
     validate.add_argument("--dataset-name", type=directory_name)
@@ -220,6 +231,13 @@ def main(argv=None):
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if args.command == "generate-content":
+            from .dataset.atlases import generate_atlases
+            options = vars(args).copy()
+            del options["command"]
+            manifest = generate_atlases(options.pop("atlas_root"), options.pop("dataset_root"), **options)
+            print(json.dumps({key: manifest[key] for key in ("cells", "reference", "actual")}, indent=2))
+            return
         if hasattr(args, "family"):
             from .dedicated import dispatch
 

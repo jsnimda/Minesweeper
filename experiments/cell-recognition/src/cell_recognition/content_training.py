@@ -2,6 +2,7 @@
 
 from dataclasses import InitVar, dataclass
 import math
+from pathlib import Path
 
 import torch
 from torch.nn.functional import cross_entropy
@@ -45,6 +46,7 @@ class ContentConfig:
     device: str = "auto"
     _resolve_paths: InitVar[bool] = True
     extraction_implementation: str = TORCH_EXTRACTOR
+    atlas_root: str | None = None
 
     def __post_init__(self, _resolve_paths):
         if self.extraction_implementation not in (REFERENCE_EXTRACTOR, TORCH_EXTRACTOR):
@@ -60,9 +62,20 @@ class ContentConfig:
         _validate_training_limits(self)
         _validate_splits(self)
         _validate_training_settings(self, _resolve_paths)
+        if self.atlas_root is not None:
+            if self.extraction_method != "hybrid" or self.train_split != "train":
+                raise ValueError("Atlas training requires hybrid extraction and the train split")
+            if _resolve_paths:
+                root = Path(self.atlas_root).expanduser().resolve()
+                if Path(self.run_dir).is_relative_to(root):
+                    raise ValueError("Run directory must be outside the atlas dataset")
+                object.__setattr__(self, "atlas_root", str(root))
 
 
 def make_content_loader(source, config, *, training=False):
+    if training and config.atlas_root is not None:
+        from .data.atlases import make_atlas_loader
+        return make_atlas_loader(source, config)
     dataset_type = NativeBoardDataset if config.extraction_implementation == TORCH_EXTRACTOR else TorchBoardDataset
     dataset = dataset_type(source, extraction_mode=config.extraction_mode,
                            extraction_method=config.extraction_method, allow_invalid=True)

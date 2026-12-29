@@ -42,11 +42,13 @@ def pad_grid(image, annotations, *, background):
     return image, dict(annotations, size=size, boards=[full])
 
 
-def capture_grid(image, annotations, *, rng, policy, sampled, budget, rerender=None):
+def capture_grid(image, annotations, *, rng, policy, sampled, budget, rerender=None, target_pitch=None):
     """Capture a rendered grid once, with optional lattice padding and target pitch."""
     board, = annotations["boards"]
     params = board["style_parameters"]
-    target = sample_target_pitch(rng, policy=policy, rows=board["rows"], columns=board["columns"])
+    target = target_pitch
+    if target is None:
+        target = sample_target_pitch(rng, policy=policy, rows=board["rows"], columns=board["columns"])
     capture = sampled["capture"]
     metadata = sampled["metadata"]["capture"]
     if not within_image_budget(image.size, budget):

@@ -1,5 +1,7 @@
 """Dataset split names and shared preset counts."""
 
+ATLAS_FORMAT = "safe-content-atlas-v1"
+
 GAMEPLAY_MODE_WEIGHTS = {
     "normal": 50,
     "random": 50,

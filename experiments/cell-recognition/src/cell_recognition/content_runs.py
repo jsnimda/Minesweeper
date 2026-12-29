@@ -19,6 +19,7 @@ def read_content_checkpoint(path):
     if not isinstance(state, dict) or state.get("format") != FORMAT:
         raise ValueError("Expected a content checkpoint")
     state["config"].setdefault("extraction_implementation", REFERENCE_EXTRACTOR)
+    state["config"].setdefault("atlas_root", None)
     config = ContentConfig(**state["config"], _resolve_paths=False)
     if state["architecture"] != config.architecture or state["labels"] != label_contract():
         raise ValueError("Incompatible content architecture or labels")

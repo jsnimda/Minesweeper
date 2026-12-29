@@ -92,20 +92,25 @@ def _sample_visual_scene(rng, *, policy, split):
     return {'scene': scene, 'capture': capture['parameters'], 'metadata': metadata}
 
 
-def generate_source(*, split, index, attempt, config):
+def generate_source(*, split, index, attempt, config, target_state=None, target_pitch=None):
     """Generate one attempt; return image, annotations and source provenance.
 
     The exporter owns bounded retries and split-level identity exclusion.
+    Atlas requests render a single target inside a fresh visual neighborhood.
     """
     if not isinstance(config, GenerationConfig):
         raise ValueError('config must be a GenerationConfig')
+    if target_state is not None and (split != 'train' or type(target_state) is not int
+                                     or not 0 <= target_state < len(VISIBLE_CLASSES)):
+        raise ValueError('Expected a canonical training target')
     if (split not in SPLITS or type(index) is not int or index < 0
             or type(attempt) is not int or attempt < 0):
         raise ValueError('Expected a valid split and nonnegative index and attempt')
-    seed = sample_attempt_seed(config.seed, split, index, attempt, 'scene')
+    stream = 'content-atlas' if target_state is not None else 'scene'
+    seed = sample_attempt_seed(config.seed, split, index, attempt, stream)
     rng = random.Random(seed)
     policy = config.sampling
-    random_mode = config.sample_mode(rng) == 'random'
+    random_mode = target_state is not None or config.sample_mode(rng) == 'random'
     sampled = (_sample_visual_scene(rng, policy=policy, split=split) if random_mode else
                sample_scene(rng, mode='grid', policy=policy, split=split))
     request = sampled['scene']
@@ -114,6 +119,12 @@ def generate_source(*, split, index, attempt, config):
         raise SourceRejected('Expected one complete Minesweeper request', reason='observation')
     game = windows[0]['content']
     appearance = game['appearance']
+    if target_state is not None:
+        # Sample native size under the original board constraints before cropping
+        # the request to an interior target with two rings of context.
+        if target_state == 15 and appearance['style'] != 'windows7':
+            raise SourceRejected('Flag on mine requires Windows 7', reason='style')
+        game.update(rows=5, columns=5)
     requested = deepcopy(request)
     budget = config.standalone_source_budget
     try:
@@ -128,6 +139,9 @@ def generate_source(*, split, index, attempt, config):
     native_size = prepared.native_size
     if random_mode:
         cells = generate_visual_board(game['rows'], game['columns'], style=appearance['style'], seed=game['seed'])
+        if target_state is not None:
+            cells.cells[2, 2] = target_state
+            cells.starting_markers[2, 2] = False
         identity = sha256(json.dumps(list(cells.cells.shape)).encode('ascii') + cells.cells.tobytes() + cells.starting_markers.tobytes()).hexdigest()
 
     def render_native(scales):
@@ -152,6 +166,7 @@ def generate_source(*, split, index, attempt, config):
     image, annotations = render_native((1., 1.))
     image, annotations, target = capture_grid(
         image, annotations, rng=rng, policy=policy, sampled=sampled, budget=budget,
+        target_pitch=target_pitch,
         rerender=render_native if 'legibility_capture_scale' in appearance else None)
     if image.mode != 'RGB' or not within_image_budget(image.size, budget):
         raise SourceRejected('Invalid captured RGB image or source budget', reason='source_budget')

@@ -97,6 +97,7 @@ def add_commands(commands):
                 option("context_dropout", type=float, help="Model C only")
             else:
                 option("cell_budget", type=int, help="Soft whole-board cell budget")
+                parser.add_argument("--atlas-root", type=Path, help="Safe training atlases paired with --dataset-root")
                 option("sampling_seed", type=int)
                 parser.add_argument("--no-train-shuffle", dest="train_shuffle", action="store_false", default=None)
 

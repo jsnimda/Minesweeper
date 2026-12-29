@@ -33,6 +33,17 @@ def _inspection(state):
     )}
 
 
+def _sources(root, config):
+    train = BoardDataset(root, config.train_split)
+    validation = BoardDataset(root, config.validation_split)
+    identity = _dataset_identity(train, validation)
+    if getattr(config, "atlas_root", None) is not None:
+        from .data.atlases import AtlasDataset
+        train = AtlasDataset(config.atlas_root, train)
+        identity["atlas_train"] = train.identity
+    return train, validation, identity
+
+
 def _evaluate_run(state, config, split, device, dataset_root, load_model, make_loader, evaluate, *, progress=False):
     if split not in (config.validation_split, config.test_split):
         raise ValueError("Expected a validation or test split")
@@ -40,9 +51,8 @@ def _evaluate_run(state, config, split, device, dataset_root, load_model, make_l
     if progress:
         print(f"Checking dataset identity and images: {root} ({config.extraction_implementation})",
               file=sys.stderr, flush=True)
-    train = BoardDataset(root, config.train_split)
-    validation = BoardDataset(root, config.validation_split)
-    if _dataset_identity(train, validation) != state["dataset"]:
+    _, validation, identity = _sources(root, config)
+    if identity != state["dataset"]:
         raise ValueError("Evaluation dataset identity differs from checkpoint")
     report = validate_dataset(root, level="images")
     if not report["valid"]:
@@ -51,8 +61,7 @@ def _evaluate_run(state, config, split, device, dataset_root, load_model, make_l
     model, _ = load_model(state, device)
     options = {"description": f"evaluation {split}"} if progress else {}
     result = evaluate(model, make_loader(source, config), config, **options)
-    if _dataset_identity(BoardDataset(root, config.train_split),
-                         BoardDataset(root, config.validation_split)) != state["dataset"]:
+    if _sources(root, config)[2] != state["dataset"]:
         raise ValueError("Evaluation dataset identity changed during evaluation")
     return result
 
@@ -109,11 +118,9 @@ def _run_epochs(config, resume, format_id, reader, architectures, make_loader, t
     device = select_device(config.device)
     if progress is not None:
         print(f"Device: {device}; opening dataset {config.dataset_root}", file=sys.stderr, flush=True)
-    source = BoardDataset(config.dataset_root, config.train_split)
-    validation = BoardDataset(config.dataset_root, config.validation_split)
-    if not len(source) or not len(validation):
-        raise ValueError("Configured training and validation splits must both contain boards")
-    identity = _dataset_identity(source, validation)
+    source, validation, identity = _sources(config.dataset_root, config)
+    if not len(validation) or not (source.cells if "atlas_train" in identity else len(source)):
+        raise ValueError("Configured training and validation splits must both contain samples")
     if not resume:
         path.mkdir(parents=True, exist_ok=False)
     with _run_lock(path):
@@ -130,7 +137,8 @@ def _run_epochs(config, resume, format_id, reader, architectures, make_loader, t
             if config.epochs == state["completed_epochs"]:
                 return _inspection(_read_run(path, "last", reader))
         if progress is not None:
-            print(f"Preparing loaders: {config.train_split} {len(source)} boards, "
+            count = f"{source.cells} cells" if "atlas_train" in identity else f"{len(source)} boards"
+            print(f"Preparing loaders: {config.train_split} {count}, "
                   f"{config.validation_split} {len(validation)} boards; "
                   f"{config.extraction_method} ({config.extraction_implementation})",
                   file=sys.stderr, flush=True)
