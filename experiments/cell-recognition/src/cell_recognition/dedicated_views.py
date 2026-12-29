@@ -11,11 +11,11 @@ import torch
 
 from . import comparison_runs, content_runs, dedicated
 from .comparison_training import _forward, _sampling, make_comparison_loader
-from .content_training import make_content_loader
+from .content_training import board_content, make_content_loader
 from .data.comparison import PairCategory, SamplingDiagnostics
 from .data.native import NativeBoardSample, collate_native_boards, single_board_cells
 from .dataset import BoardDataset
-from .labels import CONTENT_CLASSES, VISIBLE_CLASSES
+from .labels import DEDICATED_CLASSES, VISIBLE_CLASSES
 from .notebook_reporting import html_table
 
 
@@ -148,6 +148,8 @@ def _sample(config, root, split, limit, seed, device="cpu"):
             sample = replace(sample, board=sample.prepare(device), native=None)
         elif isinstance(sample, NativeBoardSample):
             sample = single_board_cells(collate_native_boards([sample]), device)
+        if not comparison:
+            sample = replace(sample, content=board_content(sample.metadata))
         yield sample
 
 
@@ -179,13 +181,13 @@ def verify(config, *, dataset_root=None, limit=8, seed=42):
             content.update(board.content[valid].tolist())
             states.update(board.visible[valid].tolist())
             for index in valid.nonzero().flatten().tolist()[:min(2, 8 - shown)]:
-                _examples(board, [index], CONTENT_CLASSES[board.content[index]])
+                _examples(board, [index], DEDICATED_CLASSES[board.content[index]])
                 shown += 1
     print("Sampled board cell sizes", dict(sizes))
     if comparison:
         print("Sampled pairs", _sampling(stats))
     else:
-        print("Sampled valid content", {name: content[i] for i, name in enumerate(CONTENT_CLASSES)})
+        print("Sampled valid content", {name: content[i] for i, name in enumerate(DEDICATED_CLASSES)})
         print("Hidden", states[VISIBLE_CLASSES.index("hidden")],
               "Revealed empty", states[VISIBLE_CLASSES.index("revealed_empty")], "Excluded", excluded)
 
@@ -209,8 +211,8 @@ def _report(family, result):
         table(["Content", "Support", "Precision", "Recall", "F1"],
               [(name, row["support"], row["precision"], row["recall"], row["f1"])
                for name, row in result["classes"].items()])
-        table(["Expected / predicted", *CONTENT_CLASSES],
-              [(name, *counts) for name, counts in zip(CONTENT_CLASSES, result["confusion_matrix"], strict=True)])
+        table(["Expected / predicted", *DEDICATED_CLASSES],
+              [(name, *counts) for name, counts in zip(DEDICATED_CLASSES, result["confusion_matrix"], strict=True)])
         table(["Source state", "Support", "Correct content", "Content accuracy"],
               [(key, row["support"], row["correct"], row["accuracy"])
                for key, row in result["canonical"].items()
@@ -273,8 +275,8 @@ def evaluate(family, run_dir, split="test", checkpoint="best", device="auto", *,
                     _source_board(root, board, cells)
             else:
                 cell = indices[i].item()
-                label += f" {VISIBLE_CLASSES[board.visible[cell]]} expected={CONTENT_CLASSES[board.content[cell]]}"
-                label += f" predicted={CONTENT_CLASSES[predictions[i]]} confidence={scores[i]:.1%}"
+                label += f" {VISIBLE_CLASSES[board.visible[cell]]} expected={DEDICATED_CLASSES[board.content[cell]]}"
+                label += f" predicted={DEDICATED_CLASSES[predictions[i]]} confidence={scores[i]:.1%}"
                 _examples(board, [cell], label)
     print("Examples shown", {key: 4 - count for key, count in remaining.items()})
     return result

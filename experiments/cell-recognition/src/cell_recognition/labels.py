@@ -79,3 +79,26 @@ def encode_cell_targets(
             raise ValueError("opened_surfaces must agree with canonical visual states")
 
     return CellTargets(states.astype(np.int8), surface, _CONTENT_BY_VISIBLE[states])
+
+
+# Dedicated RGB-only models have their own contract. Complete classifiers
+# and board annotations continue to use the original surface/content pairs.
+DEDICATED_CONTENT = "dedicated-content-v2"
+DEDICATED_CLASSES = ("none", *_NUMBERS, "flag", "question_mark", "mine", "starting_marker",
+                     "wrong_flag", "flag_on_mine")
+_DEDICATED_BY_VISIBLE = np.array([0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 9, 11, 11, 13, 10, 14], dtype=np.int8)
+
+
+def dedicated_targets(visible, markers):
+    """Map canonical states and the starting-marker overlay to RGB-only targets."""
+    visible = np.asarray(visible)
+    markers = np.asarray(markers)
+    if (visible.ndim != 2 or not visible.size or visible.dtype.kind not in "iu"
+            or np.any(visible < 0) or np.any(visible >= len(VISIBLE_CLASSES))):
+        raise ValueError("Invalid canonical cell states")
+    if (markers.dtype != np.bool_ or markers.shape != visible.shape
+            or np.any(markers & (visible != VISIBLE_CLASSES.index("hidden")))):
+        raise ValueError("Invalid starting marker mask")
+    targets = _DEDICATED_BY_VISIBLE[visible]
+    targets[markers] = DEDICATED_CLASSES.index("starting_marker")
+    return targets

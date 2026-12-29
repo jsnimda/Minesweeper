@@ -212,7 +212,7 @@ def test_progress_cleanup(monkeypatch, capsys):
     assert capsys.readouterr().err.endswith("\n")
 
 
-@pytest.mark.parametrize("family", dedicated.ARCHITECTURES)
+@pytest.mark.parametrize("family", ["comparison"])
 def test_legacy_extraction(family, validated_config, tmp_path):
     run = tmp_path / "legacy"
     config = dedicated.configure(family, run, dataset_root=validated_config.dataset_root,

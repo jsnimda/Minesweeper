@@ -5,8 +5,11 @@ import random
 import json
 from hashlib import sha256
 
+import numpy as np
+
 from synthetic_scenes.minesweeper.visual_board import generate_visual_board
-from synthetic_scenes.minesweeper.renderer import render_visual_board
+from synthetic_scenes.minesweeper.board import CellState, generate_minefield, reveal_region
+from synthetic_scenes.minesweeper.renderer import render_board, render_visual_board
 from synthetic_scenes.sampling.board import sample_dimensions, sample_cell_size
 from synthetic_scenes.sampling.appearance.appearance import sample_appearance
 from synthetic_scenes.sampling.capture import sample_capture
@@ -92,7 +95,56 @@ def _sample_visual_scene(rng, *, policy, split):
     return {'scene': scene, 'capture': capture['parameters'], 'metadata': metadata}
 
 
-def generate_source(*, split, index, attempt, config, target_state=None, target_pitch=None):
+def _neighborhood(state, marker, seed):
+    """Build a complete local game before deriving any displayed states."""
+    rng = random.Random(seed)
+    center = (2, 2)
+    target = CellState(state)
+    lost = target in (CellState.MINE, CellState.EXPLODED_MINE, CellState.WRONG_FLAG, CellState.FLAG_ON_MINE)
+    on_mine = target in (CellState.MINE, CellState.EXPLODED_MINE, CellState.FLAG_ON_MINE)
+    if 1 <= target <= 8:
+        board = generate_minefield(5, 5, max(state, rng.randint(3, 7)), rng,
+                                   target_number=state, target_position=center)
+    else:
+        # Condition the layout on the target before revealing or marking cells.
+        for _ in range(128):
+            board = generate_minefield(5, 5, rng.randint(3, 7), rng)
+            if (board[center] == -1) == on_mine and (target != CellState.REVEALED_EMPTY or board[center] == 0):
+                break
+        else:
+            raise SourceRejected("Unable to condition local minefield", reason="observation")
+    revealed = np.zeros_like(board, dtype=bool)
+    flags = revealed.copy()
+    questions = revealed.copy()
+    markers = revealed.copy()
+    triggered = None
+    status = "lost" if lost else "active"
+    if marker:
+        status = "new"
+        markers[center] = True
+    elif target == CellState.REVEALED_EMPTY:
+        revealed = reveal_region(board, *center)
+    else:
+        # Positive clues can be opened independently without a zero flood.
+        revealed = (board > 0) & (np.random.default_rng(seed).random(board.shape) < 0.45)
+        revealed[center] = 1 <= target <= 8
+        if not revealed.any():
+            candidates = [i for i in np.flatnonzero(board > 0) if i != 12]
+            revealed.flat[rng.choice(candidates)] = True
+        flags[center] = target in (CellState.FLAG, CellState.WRONG_FLAG, CellState.FLAG_ON_MINE)
+        questions[center] = target == CellState.QUESTION_MARK
+        if lost:
+            triggered = center if target == CellState.EXPLODED_MINE else divmod(
+                int(rng.choice([i for i in np.flatnonzero(board == -1) if i != 12])), 5)
+    if np.all(revealed | (board == -1)):
+        status = "won"
+        flags = board == -1
+    return dict(board=board, status=status, revealed=revealed, flags=flags, question_marks=questions,
+                starting_markers=markers, triggered_mine=triggered, seed=seed, generation_mode="neighborhood")
+
+
+def generate_source(*, split, index, attempt, config, target_state=None, target_pitch=None,
+                    target_marker=False):
     """Generate one attempt; return image, annotations and source provenance.
 
     The exporter owns bounded retries and split-level identity exclusion.
@@ -103,6 +155,8 @@ def generate_source(*, split, index, attempt, config, target_state=None, target_
     if target_state is not None and (split != 'train' or type(target_state) is not int
                                      or not 0 <= target_state < len(VISIBLE_CLASSES)):
         raise ValueError('Expected a canonical training target')
+    if type(target_marker) is not bool or (target_marker and target_state != VISIBLE_CLASSES.index("hidden")):
+        raise ValueError('Starting markers require a hidden target')
     if (split not in SPLITS or type(index) is not int or index < 0
             or type(attempt) is not int or attempt < 0):
         raise ValueError('Expected a valid split and nonnegative index and attempt')
@@ -137,20 +191,24 @@ def generate_source(*, split, index, attempt, config, target_state=None, target_
             raise SourceRejected(str(exc), reason='source_fit') from exc
         raise
     native_size = prepared.native_size
-    if random_mode:
+    neighborhood = None
+    if target_state is not None:
+        neighborhood = _neighborhood(target_state, target_marker, game["seed"])
+        identity = sha256(f"{game['seed']}:{target_state}:{target_marker}".encode()).hexdigest()
+    elif random_mode:
         cells = generate_visual_board(game['rows'], game['columns'], style=appearance['style'], seed=game['seed'])
-        if target_state is not None:
-            cells.cells[2, 2] = target_state
-            cells.starting_markers[2, 2] = False
         identity = sha256(json.dumps(list(cells.cells.shape)).encode('ascii') + cells.cells.tobytes() + cells.starting_markers.tobytes()).hexdigest()
 
     def render_native(scales):
         nonlocal resolved, native_board, native_annotations
         apply_scene_legibility(request, sampled['metadata'], scales, pitch_scale=scales)
         if random_mode:
-            result, rendered = render_visual_board(cells, **appearance)
-            rendered.update(board_id='board-' + identity, game_state_id='state-' + identity,
-                            status=None, generation_mode='random')
+            if neighborhood is None:
+                result, rendered = render_visual_board(cells, **appearance)
+                rendered.update(status=None, generation_mode="random")
+            else:
+                result, rendered = render_board(neighborhood, **appearance)
+            rendered.update(board_id="board-" + identity, game_state_id="state-" + identity)
             updated = {'boards': [rendered], 'size': result.size}
             resolved = deepcopy(request)
             resolved['layout'] = [{'index': 0, 'cell_size': appearance['cell_size'], 'content_size': result.size}]

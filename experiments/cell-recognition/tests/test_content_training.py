@@ -22,7 +22,7 @@ from cell_recognition.content_runs import (
 from cell_recognition.content_training import (
     ContentConfig, evaluate_content, make_content_loader, train_content_epoch,
 )
-from cell_recognition.labels import encode_cell_targets
+from cell_recognition.labels import dedicated_targets
 from cell_recognition.models import AdaptiveContentNet
 from test_adaptive_data import _rewrite_resolution
 from test_dataset_validation import _read, _recorded_report, _write
@@ -32,9 +32,9 @@ from test_experiment import experiment_config
 
 
 def batch(states, size, valid=None):
-    targets = encode_cell_targets(np.array([states]))
+    targets = dedicated_targets([states], np.zeros((1, len(states)), dtype=bool))
     return SimpleNamespace(images=torch.rand(len(states), 3, size, size),
-                           visible=torch.tensor(states), content=torch.tensor(targets.content.flatten()).long(),
+                           visible=torch.tensor(states), content=torch.tensor(targets.flatten()).long(),
                            extraction_valid=torch.tensor(valid or [True] * len(states)))
 
 
@@ -74,18 +74,20 @@ def test_loss_gradients_and_empty_batches():
 
 def test_taxonomy_and_diagnostics():
     cells = batch(list(range(16)), 16)
-    assert cells.content.tolist() == [0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 9, 11, 12, 13, 10, 14]
+    assert cells.content.tolist() == [0, 1, 2, 3, 4, 5, 6, 7, 8, 0, 9, 11, 11, 13, 10, 14]
     model = AdaptiveContentNet()
     with torch.no_grad():
         for parameter in model.parameters():
             parameter.zero_()
     result = evaluate_content(model, Batches([cells]), ContentConfig("data", "run"))
+    assert result["classes"]["mine"]["support"] == 2
+    assert result["classes"]["starting_marker"]["support"] == 0
     assert result["accuracy"] == 2 / 16
     assert result["confusion_matrix"][0][0] == 2
     assert result["classes"]["none"]["precision"] == 2 / 16
     assert result["classes"]["one"]["precision"] is None
     assert result["classes"]["one"]["f1"] == 0
-    assert result["macro"]["recall"] == 1 / 15
+    assert result["macro"]["recall"] == 1 / 14
     for name in ("hidden", "revealed_empty"):
         assert result["canonical"][name]["accuracy"] == 1
     assert result["canonical"]["revealed_digits"]["support"] == 8

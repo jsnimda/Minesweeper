@@ -12,7 +12,7 @@ from .config import _validate_splits, _validate_training_limits, _validate_train
 from .data import TorchBoardDataset, make_board_loader
 from .data.native import NativeBoardBatch, NativeBoardDataset, prepare_native_batch
 from .data.sampler import DEFAULT_CELL_BUDGET, DEFAULT_SEED
-from .labels import CONTENT_CLASSES, VISIBLE_CLASSES
+from .labels import DEDICATED_CLASSES, DEDICATED_CONTENT, VISIBLE_CLASSES, dedicated_targets
 from ._progress import batches, resolution
 from .training import _check_gradients
 
@@ -87,9 +87,20 @@ def _ratio(numerator, denominator):
     return numerator / denominator if denominator else None
 
 
+def board_content(metadata):
+    return torch.from_numpy(dedicated_targets(metadata.visible, metadata.starting_markers).ravel()).long()
+
+
+def batch_content(batch):
+    """Atlas slots carry validated labels. Board batches carry canonical annotations."""
+    if hasattr(batch, "metadata"):
+        return torch.cat([board_content(board) for board in batch.metadata])
+    return batch.content
+
+
 def _metrics(confusion, states):
     classes = {}
-    for index, name in enumerate(CONTENT_CLASSES):
+    for index, name in enumerate(DEDICATED_CLASSES):
         support = int(confusion[index].sum())
         predicted = int(confusion[:, index].sum())
         correct = int(confusion[index, index])
@@ -118,7 +129,7 @@ def _epoch(model, loader, optimizer=None, description=None):
     training = optimizer is not None
     model.train(training)
     device = next(model.parameters()).device
-    count = len(CONTENT_CLASSES)
+    count = len(DEDICATED_CLASSES)
     confusion = torch.zeros(count, count, dtype=torch.long, device=device)
     states = torch.zeros(len(VISIBLE_CLASSES), 2, dtype=torch.long, device=device)
     loss_sum = excluded = updates = cells = 0
@@ -127,7 +138,7 @@ def _epoch(model, loader, optimizer=None, description=None):
             if isinstance(batch, NativeBoardBatch):
                 batch = prepare_native_batch(batch, device)
             valid = batch.extraction_valid
-            targets = batch.content[valid].to(device)
+            targets = batch_content(batch)[valid].to(device)
             size = targets.numel()
             excluded += valid.numel() - size
             if not size:
@@ -162,7 +173,7 @@ def _epoch(model, loader, optimizer=None, description=None):
                 update(resolution(batch.images), cells, loss_sum, int(confusion.trace()))
     if not cells:
         raise ValueError(f"No supervised content cells in split ({excluded} excluded)")
-    return dict(loss=loss_sum / cells, cells=cells, excluded=excluded, updates=updates,
+    return dict(content_mapping=DEDICATED_CONTENT, loss=loss_sum / cells, cells=cells, excluded=excluded, updates=updates,
                 **_metrics(confusion.cpu(), states.cpu()))
 
 

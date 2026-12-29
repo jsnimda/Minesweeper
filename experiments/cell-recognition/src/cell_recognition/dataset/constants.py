@@ -1,6 +1,11 @@
 """Dataset split names and shared preset counts."""
 
-ATLAS_FORMAT = "safe-content-atlas-v1"
+ATLAS_FORMAT = "safe-content-atlas-v2"
+TARGET_APPEARANCES = (
+    "plain_hidden", "revealed_empty", "starting_marker", "one", "two", "three", "four",
+    "five", "six", "seven", "eight", "flag", "question_mark", "mine", "exploded_mine",
+    "wrong_flag", "flag_on_mine",
+)
 
 GAMEPLAY_MODE_WEIGHTS = {
     "normal": 50,

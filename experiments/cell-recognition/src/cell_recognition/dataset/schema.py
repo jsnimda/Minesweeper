@@ -88,6 +88,12 @@ def label_contract() -> dict:
     }
 
 
+def dedicated_contract():
+    from ..labels import DEDICATED_CLASSES, DEDICATED_CONTENT
+
+    return {**label_contract(), "content": list(DEDICATED_CLASSES), "content_mapping": DEDICATED_CONTENT}
+
+
 def config_fingerprint(config) -> str:
     """Hash semantic settings without requiring the generation package at runtime."""
     def unique_pairs(pairs):

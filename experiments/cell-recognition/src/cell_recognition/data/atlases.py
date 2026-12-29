@@ -11,8 +11,8 @@ from torch.utils.data import DataLoader
 
 from ..dataset.constants import ATLAS_FORMAT
 from ..dataset.loader import _read_rgb_png
-from ..dataset.schema import label_contract
-from ..labels import encode_cell_targets
+from ..dataset.schema import dedicated_contract
+from ..labels import dedicated_targets
 from .board import rgb_cells_to_tensor
 from .sampler import CellBudgetBatchSampler
 
@@ -26,7 +26,7 @@ class AtlasDataset:
         raw = path.read_bytes()
         manifest = json.loads(raw)
         reference_hash = sha256((reference.root / "dataset.json").read_bytes()).hexdigest()
-        if (manifest["format"] != ATLAS_FORMAT or manifest["labels"] != label_contract()
+        if (manifest["format"] != ATLAS_FORMAT or manifest["labels"] != dedicated_contract()
                 or manifest["split"] != "train" or manifest["extraction"] != "hybrid"
                 or manifest["reference_sha256"] != reference_hash):
             raise ValueError("Incompatible atlas dataset or board reference")
@@ -65,7 +65,10 @@ class AtlasDataset:
             raise ValueError(f"Wrong slot count in {name}")
         visible = np.array([item["visible"] for item in labels])
         content = np.array([item["content"] for item in labels])
-        if not np.array_equal(encode_cell_targets(visible[None]).content[0], content):
+        if any("starting_marker" not in item for item in labels):
+            raise ValueError(f"Missing marker metadata in {name}")
+        markers = np.array([item["starting_marker"] for item in labels])
+        if not np.array_equal(dedicated_targets(visible[None], markers[None])[0], content):
             raise ValueError(f"Invalid content mapping in {name}")
         rgb = _read_rgb_png(png, (columns * w, rows * h))
         slots = rgb.reshape(rows, h, columns, w, 3).transpose(0, 2, 1, 3, 4)

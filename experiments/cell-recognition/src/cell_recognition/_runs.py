@@ -113,7 +113,7 @@ def _save_epoch(path, state):
 
 
 def _run_epochs(config, resume, format_id, reader, architectures, make_loader, train_epoch,
-                evaluate, selection_metric, validation_loss, *, progress=None):
+                evaluate, selection_metric, validation_loss, *, progress=None, labels=None):
     path = Path(config.run_dir)
     device = select_device(config.device)
     if progress is not None:
@@ -155,7 +155,7 @@ def _run_epochs(config, resume, format_id, reader, architectures, make_loader, t
         if state is None:
             state = dict(
                 format=format_id, run_id=uuid4().hex, architecture=config.architecture,
-                labels=label_contract(), dataset=identity, history=[], completed_epochs=0,
+                labels=label_contract() if labels is None else labels, dataset=identity, history=[], completed_epochs=0,
                 updates=0, best_loss=float("inf"), selection_metric=selection_metric,
             )
         else:
