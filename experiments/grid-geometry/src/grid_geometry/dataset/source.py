@@ -57,7 +57,7 @@ def _application_bounds(designated, request, resolved, native_size, capture_scal
             'captured_visible_bounds': (visible[0]*sx, visible[1]*sy, visible[2]*sx, visible[3]*sy)}
 
 
-def generate_source(rng, *, split, config, objective):
+def generate_source(rng, *, split, config, objective, wallpaper_assets=None):
     """Return captured image, transformed annotations, and source provenance.
 
     Placement errors propagate so the caller can decide whether to retry.
@@ -98,7 +98,7 @@ def generate_source(rng, *, split, config, objective):
         raise
     apply_scene_legibility(request, sampled["metadata"], (1., 1.))
     try:
-        image, resolved, annotations = render_prepared(prepared, details=("scene",))
+        image, resolved, annotations = render_prepared(prepared, details=("scene",), wallpaper_assets=wallpaper_assets)
     except SourceRejected as exc:
         exc.scene_mode = mode
         exc.sampled_games = sampled_games

@@ -249,3 +249,37 @@ def test_same_split_repeated_identity_is_permitted(tmp_path, monkeypatch, record
     summary = generator.generate_dataset(tmp_path / 'repeat', GenerationConfig(sampling=disabled_legibility_policy(), train=2, val=0, test=0, progress=False))
     assert summary['splits']['train']['exported_boards'] == 2
     assert summary['splits']['train']['rejections'] == 0
+
+
+def test_preparation_precedes_pool_and_is_once_per_export(tmp_path, monkeypatch):
+    from synthetic_scenes.assets.fonts import google
+
+    events = []
+    pool = generator.worker_pool
+    monkeypatch.setattr(google, 'download', lambda: events.append('prepare'))
+
+    def start(*args, **kwargs):
+        events.append('pool')
+        return pool(*args, **kwargs)
+
+    monkeypatch.setattr(generator, 'worker_pool', start)
+    root = tmp_path / 'dataset'
+    generator.generate_dataset(root, _local_config(workers=1))
+    with pytest.raises(FileExistsError):
+        generator.generate_dataset(root, _local_config())
+    assert events == ['prepare', 'pool']
+
+
+def test_preparation_failure_blocks_pool(tmp_path, monkeypatch):
+    from synthetic_scenes.assets.fonts import google
+
+    def offline():
+        raise OSError('offline')
+
+    monkeypatch.setattr(google, 'download', offline)
+    monkeypatch.setattr(generator, 'worker_pool', lambda *args, **kwargs: pytest.fail('worker started'))
+    root = tmp_path / 'failed'
+    with pytest.raises(OSError, match='offline'):
+        generator.generate_dataset(root, _local_config())
+    assert (root / INCOMPLETE_MARKER).exists()
+    assert not (root / 'dataset.json').exists()

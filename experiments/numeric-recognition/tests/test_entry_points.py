@@ -122,7 +122,6 @@ def test_cli_generation_dispatch(tmp_path, monkeypatch):
         return path / 'dataset.json'
     monkeypatch.setattr(generator, 'generate_dataset', generate)
     assert cli.main(['generate', '--preset', 'evaluation_only', '--workers', '1', '--no-progress']) == 0
-    assert calls[0] == 'fonts'
-    path, config = calls[1]
+    [(path, config)] = calls
     assert path == tmp_path / 'evaluation_only'
     assert (config.train, config.val, config.test, config.seed) == (0, 0, 6000, 44)

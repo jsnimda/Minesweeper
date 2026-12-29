@@ -17,7 +17,7 @@ from grid_geometry.dataset.validation import validate_saved_dataset, validate_tr
 REAL_WORKER = generator._generate_one
 
 
-def fake_source(rng, *, split, config, objective):
+def fake_source(rng, *, split, config, objective, wallpaper_assets=None):
     assert objective in ('boundary', 'interior')
     identity = 'board-' + str(rng.getrandbits(64))
     board = {'board_id': identity, 'game_state_id': 'state', 'rows': 20, 'columns': 20,
@@ -35,12 +35,12 @@ def fake_source(rng, *, split, config, objective):
     return Image.new('RGB', (440, 440)), {'boards': [board]}, provenance
 
 
-def fake_worker(task, *, config):
+def fake_worker(task, *, config, wallpaper_assets):
     # This module-level operation is importable in a spawned worker.
     old_source = generator.generate_source
     try:
         generator.generate_source = fake_source
-        return REAL_WORKER(task, config=config)
+        return REAL_WORKER(task, config=config, wallpaper_assets=wallpaper_assets)
     finally:
         generator.generate_source = old_source
 
@@ -190,7 +190,7 @@ def test_retry_limit_and_negative_objective_persistence(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize('objective', ['negative', 'hard_negative'])
 def test_negative_export_and_validation(monkeypatch, tmp_path, objective):
-    def fake_negative_source(rng, *, split, config, objective):
+    def fake_negative_source(rng, *, split, config, objective, wallpaper_assets=None):
         app = {'type': 'sudoku', 'window_index': 0, 'seed': 1, 'captured_visible_bounds': (20, 20, 180, 180)} if objective == 'hard_negative' else None
         scene = {'windows': [], 'screen': {}, 'desktop': {}, 'wallpaper': {}, 'cleanliness': 'clean'}
         provenance = {'scene_mode': 'desktop', 'native_annotations': {'boards': []}, 'board_ids': [],
@@ -280,3 +280,13 @@ def test_pitch_and_objective_are_preserved_when_observation_retries(monkeypatch,
     assert len(observed) == 2
     assert observed[0] == observed[1] == record["observation_intent"]
     assert record["attempt"] == 1
+
+
+def test_standalone_generation_skips_wallpapers(monkeypatch):
+    observation = ObservationPolicy(negative_probability=0, source_mode_weights={
+        'boundary': {'game': 1}, 'interior': {'game': 1}, 'negative': {'desktop': 1}})
+    settings = GenerationConfig(train=1, sampling=GeometrySamplingConfig(observation=observation))
+    calls = []
+    monkeypatch.setattr(generator, 'prepare_generation_assets', lambda **kwargs: calls.append(kwargs))
+    generator._prepare_assets(settings)
+    assert calls == [{'wallpapers': ()}]

@@ -11,7 +11,6 @@ import pytest
 
 from cell_recognition.dataset import BoardDataset, validate_dataset
 from cell_recognition.dataset.generation_config import GenerationConfig, default_sampling_policy
-from cell_recognition.dataset.generator import generate_dataset
 from cell_recognition.dataset.schema import config_fingerprint, source_input_size, source_pitch
 from cell_recognition.dataset.statistics import PITCH_BIN_LABELS
 from cell_recognition.dataset.constants import SPLITS
@@ -60,7 +59,8 @@ def test_notebook_mixed_statistics_and_examples(tmp_path, monkeypatch):
         'source': {'commit': None}, 'environment': {'dependencies': {}}})
     root = tmp_path / 'mixed'
     config = replace(config_for(weights={'normal': 1, 'random': 1}), train=12, val=0)
-    generate_dataset(root, config)
+    generation = next(cell for cell in cells() if cell['id'] == 'cell-migration-07')
+    execute(generation, {'destination': root, 'config': config})
     report = validate_dataset(root, level='metadata')
     assert report['valid']
     tables = []

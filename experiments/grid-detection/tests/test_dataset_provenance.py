@@ -53,7 +53,8 @@ def test_wallpaper_preparation_keeps_common_pool_for_procedural_policy(monkeypat
     from grid_detection.dataset.sampling_config import DetectionSamplingConfig
     wallpaper = tmp_path / 'wallpaper.png'; wallpaper.write_bytes(b'fixture')
     calls = []
-    monkeypatch.setattr(generator, 'get_wallpapers', lambda category: calls.append(category) or (wallpaper,))
+    from synthetic_scenes.assets.wallpapers import getters
+    monkeypatch.setattr(getters, 'resolve_wallpapers', lambda category: calls.append(category) or (wallpaper,))
     monkeypatch.setattr(generator, 'prepare_fonts', lambda *args, **kwargs: {'supported_bold': {}})
     monkeypatch.setattr(generator, 'run_splits', lambda *args, **kwargs: {})
     policy = SamplingPolicy(desktop=DesktopPolicy(wallpaper_type_weights={'procedural': 1}))
@@ -80,7 +81,8 @@ def test_asset_inventory_reuses_actual_prepared_paths(monkeypatch, tmp_path):
     def get_assets(category):
         calls.append(category)
         return (wallpaper,)
-    monkeypatch.setattr(generator, 'get_wallpapers', get_assets)
+    from synthetic_scenes.assets.wallpapers import getters
+    monkeypatch.setattr(getters, 'resolve_wallpapers', get_assets)
     monkeypatch.setattr(generator, 'prepare_fonts', lambda *args, **kwargs: {'supported_bold': {}})
     captured = []
     def splits(*args, **kwargs):

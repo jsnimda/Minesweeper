@@ -159,3 +159,31 @@ def test_existing_font_directory_with_outdated_marker_adds_missing_families(prep
     assert (destination / 'a' / 'font.ttf').read_bytes() == b'font'
     assert (destination / 'b' / 'font.ttf').read_bytes() == b'font'
     assert (destination / '.complete').read_text() == google.inventory_fingerprint()
+
+
+def test_generation_preparation_reuses_offline_inventory_and_refreshes(preparation, monkeypatch):
+    from synthetic_scenes.assets import prepare_generation_assets
+
+    source, destination, calls = preparation
+    prepare_generation_assets()
+    assert calls == ['clone', 'checkout']
+
+    def offline(*args):
+        raise OSError('offline')
+
+    monkeypatch.setattr(google, 'clone_repository', offline)
+    prepare_generation_assets()
+    (destination / 'a' / 'font.ttf').unlink()
+    with pytest.raises(OSError, match='offline'):
+        prepare_generation_assets()
+    assert not (destination / '.complete').exists()
+
+    monkeypatch.setattr(google, 'clone_repository', lambda *args: calls.append('clone'))
+    prepare_generation_assets()
+    folder = source / 'ofl' / 'c'
+    folder.mkdir()
+    (folder / 'font.ttf').write_bytes(b'font')
+    google.FONT_FAMILIES['sans_serif'][None]['C'] = 'ofl/c'
+    prepare_generation_assets()
+    assert (destination / 'c' / 'font.ttf').exists()
+    assert calls == ['clone', 'checkout'] * 3

@@ -105,12 +105,10 @@ def main(argv=None):
     try:
         if args.command == 'generate':
             from .dataset.generator import generate_dataset
-            from synthetic_scenes.assets.fonts.google import download as prepare_font_assets
             config = generation_config(args)
             destination = DATASETS_DIR / (args.dataset_name or args.preset)
             if destination.exists() and (not destination.is_dir() or any(destination.iterdir())):
                 raise FileExistsError(f'Destination is not empty: {destination}')
-            prepare_font_assets()
             print(generate_dataset(destination, config))
         elif args.command == 'validate':
             from .dataset.validation import validate_dataset

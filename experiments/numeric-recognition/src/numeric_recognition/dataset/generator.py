@@ -7,6 +7,7 @@ from random import Random
 import numpy as np
 
 from synthetic_scenes.augmentation import augment_scene
+from synthetic_scenes.assets import prepare_generation_assets
 from synthetic_scenes.generation import (export_directory, sample_attempt_seed, worker_pool,
                                          write_json, write_jsonl_record)
 from synthetic_scenes.image_geometry import capture_size, within_image_budget
@@ -261,6 +262,8 @@ def generate_dataset(destination, config=None, *, faces=None):
         raise TypeError('Expected GenerationConfig')
     counts = {split: getattr(config, split) for split in SPLITS}
     with export_directory(destination, record_manifest_failure=False) as root:
+        if any(counts.values()):
+            prepare_generation_assets()
         with worker_pool(config.workers, _export_sample, root=str(root), config=config, faces=faces) as collect:
             for split, count in counts.items():
                 directory = root / split

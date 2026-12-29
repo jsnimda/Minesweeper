@@ -9,7 +9,7 @@ from pathlib import Path
 import tempfile
 from time import perf_counter, time_ns
 
-from synthetic_scenes.assets.wallpapers.getters import get_wallpapers
+from synthetic_scenes.assets import prepare_generation_assets
 from synthetic_scenes.augmentation import augment_scene
 from synthetic_scenes.png_encoding import encode_png, export_png
 from synthetic_scenes.generation_config import (DEFAULT_SEED, DEFAULT_WORKERS, DEFAULT_PNG_COMPRESSION,
@@ -33,13 +33,11 @@ def prepare_assets(config):
     """Resolve the complete common wallpaper pool in the parent process."""
     if not config.scene_mode.get('desktop', 0):
         return {}
-    return {category: tuple(str(path) for path in get_wallpapers(category))
-            for category in ('artwork', 'photographs')}
+    return prepare_generation_assets(fonts=False, wallpapers=('artwork', 'photographs'))
 
 
 def prepare_fonts(config, splits, *, desktop=False):
     """Prepare the eligible font faces before workers start."""
-    from synthetic_scenes.assets.fonts import google
     from synthetic_scenes.desktop_rendering.fonts import DESKTOP_FONT_FAMILIES
     from synthetic_scenes.minesweeper.fonts import local_font_path, local_typeface_for
     from synthetic_scenes.minesweeper.font_defaults import resolve_font_defaults
@@ -61,7 +59,7 @@ def prepare_fonts(config, splits, *, desktop=False):
     if desktop:
         names.update(DESKTOP_FONT_FAMILIES.values())
     if names:
-        google.download()
+        prepare_generation_assets()
     faces = {name: tuple(bold for bold in (False, True) if local_typeface_for(name, bold) is not None)
              for name in sorted(names)}
     if any(not weights for weights in faces.values()):

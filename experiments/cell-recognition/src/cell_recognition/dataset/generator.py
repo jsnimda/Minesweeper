@@ -4,6 +4,7 @@ from pathlib import Path
 import tempfile
 from time import perf_counter
 
+from synthetic_scenes.assets import prepare_generation_assets
 from synthetic_scenes.generation import (excluded_boards, export_directory, indexed_tasks,
     publish_exclusion_snapshot, worker_pool, write_json as _write_json)
 from synthetic_scenes.png_encoding import export_png
@@ -94,6 +95,8 @@ def generate_dataset(destination: str | Path, config: GenerationConfig | None = 
     report = GenerationReport(config, root.name, GENERATOR_REVISION, manifest['config_sha256'])
     marker_metadata = {'config_sha256': manifest['config_sha256'], 'generation_config': config.to_dict()}
     with export_directory(root, marker_metadata=marker_metadata, record_manifest_failure=False):
+        if any(getattr(config, split) for split in SPLITS):
+            prepare_generation_assets()
         return _export(root, config, manifest, report)
 
 

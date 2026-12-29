@@ -7,6 +7,7 @@ import tempfile
 from time import perf_counter
 
 from synthetic_scenes.attempt_statistics import AttemptCounters, board_factors, summaries
+from synthetic_scenes.assets import prepare_generation_assets
 from synthetic_scenes.generation import (excluded_boards, export_directory, indexed_tasks, publish_exclusion_snapshot, sample_attempt_seed, verify_split,
                                          worker_pool, write_json, write_jsonl_record)
 from synthetic_scenes.provenance import run_provenance
@@ -25,7 +26,7 @@ from .targets import sample_fractions
 from ..representation import REPRESENTATION_ID
 
 
-def _generate_one(task, *, config):
+def _generate_one(task, *, config, wallpaper_assets=None):
     split, index = task['split'], task['index']
     sample_id = f'{index:06d}'
     selection_seed = sample_attempt_seed(config.seed, split, index, 0, 'selection')
@@ -50,7 +51,7 @@ def _generate_one(task, *, config):
         boards = []
         try:
             image, annotations, provenance = generate_source(rng, split=split, config=config.sampling,
-                objective=objective)
+                objective=objective, wallpaper_assets=wallpaper_assets)
             fields["source_mode"] = provenance["scene_mode"]
             fields["objective_source_mode"] = f"{objective}|{provenance['scene_mode']}"
             native_boards = provenance['native_annotations']['boards']
@@ -127,11 +128,27 @@ def _generate_one(task, *, config):
 
 
 def generate_dataset(destination, config=None):
-    """Generate an independent source per tile using locally available assets."""
+    """Generate an independent source per tile with shared assets prepared before workers start."""
     config = GenerationConfig() if config is None else GenerationConfig.from_dict(config.to_dict())
     started = perf_counter()
     with export_directory(destination) as root:
         return _export(root, config, started=started)
+
+
+def _prepare_assets(config):
+    if not (config.train or config.val or config.test):
+        return {}
+    observation = config.sampling.observation
+    active = {
+        'negative': observation.negative_probability > 0,
+        'boundary': observation.negative_probability < 1 and observation.boundary_probability > 0,
+        'interior': observation.negative_probability < 1 and observation.boundary_probability < 1,
+    }
+    desktop = any(enabled and observation.source_mode_weights[key].get('desktop', 0)
+                  for key, enabled in active.items())
+    weights = config.sampling.policy.desktop.wallpaper_type_weights
+    categories = tuple(key for key in ('artwork', 'photographs') if desktop and weights.get(key, 0))
+    return prepare_generation_assets(wallpapers=categories)
 
 
 def _export(root, config, *, started):
@@ -150,7 +167,8 @@ def _export(root, config, *, started):
     accepted = AcceptedStatistics()
     overall, per_split, statistics, ids_by_split = AttemptCounters(), {}, {}, {}
     all_ids = set()
-    pool = worker_pool(config.workers, _generate_one, config=config)
+    assets = _prepare_assets(config)
+    pool = worker_pool(config.workers, _generate_one, config=config, wallpaper_assets=assets)
     with tempfile.TemporaryDirectory(prefix='phase-identities-') as temporary, pool as collect:
         with (root / 'manifest.jsonl').open('w', encoding='utf-8') as manifest:
             for split in ('train', 'val', 'test'):

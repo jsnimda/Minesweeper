@@ -209,6 +209,7 @@ def download() -> None:
     if marker.is_file() and marker.read_text() == fingerprint and _valid_assets(paths):
         return
 
+    print("Preparing Google Fonts for the current inventory", flush=True)
     # An interrupted preparation must not retain a marker for this inventory.
     marker.unlink(missing_ok=True)
     clone_repository(REPO_URL, SOURCE)
