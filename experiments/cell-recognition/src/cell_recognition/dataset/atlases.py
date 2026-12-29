@@ -1,6 +1,7 @@
 """Independent Safe training cells, packed only after capture and extraction."""
 
 from collections import Counter
+from dataclasses import asdict, dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -84,7 +85,48 @@ def _targets(weights, total, seed):
     return targets, counts
 
 
-def _generate(task, *, config):
+@dataclass(frozen=True)
+class ExtractionAugmentation:
+    probability: float = 0.50
+    max_horizontal: float = 0.05
+    max_vertical: float = 0.05
+
+    def __post_init__(self):
+        if not 0 <= self.probability <= 1:
+            raise ValueError("Augmentation probability must be in [0, 1]")
+        if not all(0 <= limit < 0.5 for limit in (self.max_horizontal, self.max_vertical)):
+            raise ValueError("Displacement limits must be in [0, 0.5)")
+
+    def select(self, seed, count):
+        if not (self.max_horizontal or self.max_vertical):
+            return np.zeros(count, dtype=bool)
+        rng = np.random.default_rng([seed, 2])
+        return rng.random(count) < self.probability
+
+
+def _extract(image, board, size, jitter, policy):
+    x, y = board["x_edges"], board["y_edges"]
+    offsets = None
+    if jitter is not None:
+        left, right = x[2:4]
+        top, bottom = y[2:4]
+        dx = (right - left) * policy.max_horizontal
+        dy = (bottom - top) * policy.max_vertical
+        offsets = (jitter * [dx, dx, dy, dy]).tolist()
+        left += offsets[0]
+        right += offsets[1]
+        top += offsets[2]
+        bottom += offsets[3]
+        if not (0 <= left < right <= image.shape[1] and 0 <= top < bottom <= image.shape[0]):
+            raise ValueError("Invalid augmented extraction rectangle")
+        x = [*x[:2], left, right, *x[4:]]
+        y = [*y[:2], top, bottom, *y[4:]]
+    result = extract_cells(image, x, y, output_height=size, output_width=size,
+                           extraction_method="hybrid", cells=[(2, 2)])
+    return result, offsets
+
+
+def _generate(task, *, config, policy=ExtractionAugmentation()):
     index, category = task["index"], task["category"]
     state = STATES[category]
     for attempt in range(config.max_attempts):
@@ -94,9 +136,7 @@ def _generate(task, *, config):
                 target_pitch=task["pitch"], target_marker=(category == MARKER))
             board = annotations["boards"][0]
             height = width = extraction_size(*provenance["final_pitch"])
-            result = extract_cells(np.asarray(image), board["x_edges"], board["y_edges"],
-                                   output_height=height, output_width=width,
-                                   extraction_method="hybrid", cells=[(2, 2)])
+            result, offsets = _extract(np.asarray(image), board, height, task.get("jitter"), policy)
             if not result.valid.item():
                 continue
             if board["cell_states"][2][2] != state:
@@ -106,7 +146,7 @@ def _generate(task, *, config):
                 raise ValueError("Renderer changed target starting marker")
             appearance = provenance["requested_scene"]["windows"][0]["content"]["appearance"]
             return result.images.reshape(height, width, 3), {
-                "index": index, "attempt": attempt, "visible": state, "content": CONTENT[category],
+                "offsets": offsets, "index": index, "attempt": attempt, "visible": state, "content": CONTENT[category],
                 "starting_marker": marker, "appearance": TARGET_APPEARANCES[category],
                 "style": appearance["style"], "font": appearance.get("font_family"),
                 "requested_pitch": task["pitch"], "pitch": provenance["final_pitch"],
@@ -125,6 +165,7 @@ class _Packer:
         self.atlases = []
         self.sizes = Counter()
         self.categories = Counter()
+        self.augmented = 0
 
     def add(self, rgb, record):
         h, w = size = rgb.shape[:2]
@@ -135,6 +176,7 @@ class _Packer:
         bucket.append((rgb, record))
         self.sizes[size] += 1
         self.categories[record["appearance"]] += 1
+        self.augmented += record.get("offsets") is not None
         if len(bucket) == rows * columns:
             self.flush(size)
 
@@ -160,7 +202,9 @@ class _Packer:
 
 
 def generate_atlases(destination, reference, *, cells=4721040, seed=20261229, workers=1,
-                     width=512, height=512, progress=True, max_attempts=128, weights=None):
+                     width=512, height=512, progress=True, max_attempts=128, weights=None, augmentation_probability=0.50,
+                     max_horizontal=0.05, max_vertical=0.05):
+    policy = ExtractionAugmentation(augmentation_probability, max_horizontal, max_vertical)
     if weights is None:
         weights = [1] * len(TARGET_APPEARANCES)
     if (len(weights) != len(TARGET_APPEARANCES) or any(type(w) is not int or w < 0 for w in weights)
@@ -183,9 +227,12 @@ def generate_atlases(destination, reference, *, cells=4721040, seed=20261229, wo
         pitch_weights = np.array(list(pitches.values()))
         sampled = np.random.default_rng(seed + 1).choice(list(pitches), cells, p=pitch_weights / pitch_weights.sum())
         packer = _Packer(root, width, height)
-        tasks = (dict(split="train", index=i, category=int(category), pitch=float(pitch))
+        selected = policy.select(seed, cells)
+        rng = np.random.default_rng([seed, 3])
+        tasks = (dict(split="train", index=i, category=int(category), pitch=float(pitch),
+                      jitter=rng.uniform(-1, 1, 4) if selected[i] else None)
                  for i, (category, pitch) in enumerate(zip(targets, sampled, strict=True)))
-        with worker_pool(workers, _generate, config=config) as collect:
+        with worker_pool(workers, _generate, config=config, policy=policy) as collect:
             with collect(tasks, split="train", count=cells, unit="cell", progress=progress) as results:
                 for rgb, record in results:
                     packer.add(rgb, record)
@@ -208,5 +255,11 @@ def generate_atlases(destination, reference, *, cells=4721040, seed=20261229, wo
                         actual=_distribution(actual, packer.sizes),
                         generation_config=config.to_dict(), provenance=provenance,
                         atlases=packer.atlases)
+        manifest["extraction_augmentation"] = asdict(policy) | {
+            "offset_order": ["left", "right", "top", "bottom"],
+            "offset_units": "captured_pixels",
+        }
+        manifest["requested"]["augmented"] = int(selected.sum())
+        manifest["actual"]["augmented"] = packer.augmented
         write_json(root / "dataset.json", manifest)
     return manifest

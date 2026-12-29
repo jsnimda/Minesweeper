@@ -116,6 +116,39 @@ def test_rectangular_slots(tmp_path):
     assert batch.content.tolist() == list(range(5))
 
 
+@pytest.mark.parametrize("policy", [
+    atlases.ExtractionAugmentation(probability=0),
+    atlases.ExtractionAugmentation(max_horizontal=0, max_vertical=0),
+])
+def test_disabled_extraction(policy):
+    assert not policy.select(42, 100).any()
+    image = np.arange(100 * 100 * 3, dtype=np.uint8).reshape(100, 100, 3)
+    edges = [0, 18, 39.2, 60.1, 80, 100]
+    board = dict(x_edges=edges, y_edges=edges)
+    result, offsets = atlases._extract(image, board, 21, None, policy)
+    original = atlases.extract_cells(image, edges, edges, output_height=21, output_width=21,
+                                     extraction_method="hybrid", cells=[(2, 2)])
+    assert offsets is None
+    np.testing.assert_array_equal(result.images, original.images)
+
+
+def test_fractional_boundaries():
+    image = np.zeros((100, 100, 3), dtype=np.uint8)
+    board = dict(x_edges=[0, 20, 40, 60, 80, 100], y_edges=[0, 20, 35, 65, 80, 100])
+    policy = atlases.ExtractionAugmentation(max_vertical=0.1)
+    jitter = np.array([-1, 0.25, 0.5, -0.75])
+    result, offsets = atlases._extract(image, board, 20, jitter, policy)
+    assert offsets == [-1, 0.25, 1.5, -2.25]
+    assert result.valid.item()
+    assert result.images.shape == (1, 20, 20, 3)
+    np.testing.assert_allclose(result.source_rectangles[0], [39, 36.5, 60.25, 62.75])
+    assert board["x_edges"][2:4] == [40, 60]
+    assert board["y_edges"][2:4] == [35, 65]
+    board["x_edges"][2] = 0
+    with pytest.raises(ValueError, match="rectangle"):
+        atlases._extract(image, board, 20, jitter, policy)
+
+
 def test_generation_and_training(tmp_path, reference):
     root = tmp_path / "atlas"
     options = dict(cells=128, workers=1, width=96, height=80, progress=False)
@@ -133,6 +166,16 @@ def test_generation_and_training(tmp_path, reference):
     fonts = {family for pool in FONT_POOL_ELIGIBILITY["training"] for family in FONT_POOLS[pool]}
     records = [record for a in dataset.atlases
                for record in json.loads((root / (a["name"] + ".json")).read_text())]
+    baseline = tmp_path / "baseline"
+    plain = atlases.generate_atlases(baseline, reference.root, augmentation_probability=0, **options)
+    assert plain["actual"]["augmented"] == 0
+    assert manifest["requested"]["augmented"] == manifest["actual"]["augmented"]
+    assert manifest["actual"]["augmented"] == sum(r["offsets"] is not None for r in records)
+    assert 0 < manifest["actual"]["augmented"] < 128
+    assert manifest["actual"]["resolution"] == plain["actual"]["resolution"]
+    original = [record for a in plain["atlases"]
+                for record in json.loads((baseline / (a["name"] + ".json")).read_text())]
+    assert [r | {"offsets": None} for r in records] == original
     assert sorted(r["index"] for r in records) == list(range(128))
     assert sum(r["starting_marker"] for r in records) == manifest["actual"]["hidden"]["starting_marker"]
     assert all(r["visible"] == atlases.HIDDEN and r["content"] == DEDICATED_CLASSES.index("starting_marker")
@@ -175,6 +218,7 @@ def test_generation_and_training(tmp_path, reference):
     for split in ("val", "test"):
         result = evaluate_content_run(config.run_dir, split=split, device="cpu")
         board = BoardDataset(reference.root, split).load_metadata(0)
+        assert sum(c["support"] for c in result["classes"].values()) == board.visible.size
         assert result["classes"]["starting_marker"]["support"] == board.starting_markers.sum()
         assert result["classes"]["mine"]["support"] == np.isin(board.visible, [11, 12]).sum()
         assert result["content_mapping"] == DEDICATED_CONTENT

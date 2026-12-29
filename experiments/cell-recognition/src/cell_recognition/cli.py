@@ -63,6 +63,9 @@ def build_parser():
 
     atlas.add_argument("--weights", nargs=len(TARGET_APPEARANCES), type=nonnegative, metavar="N",
                        help="Integer weights in order " + ", ".join(TARGET_APPEARANCES))
+    atlas.add_argument("--augmentation-probability", type=float, default=0.50)
+    atlas.add_argument("--max-horizontal", type=float, default=0.05, help="Fraction of captured cell width")
+    atlas.add_argument("--max-vertical", type=float, default=0.05, help="Fraction of captured cell height")
     atlas.add_argument("--cells", type=positive, default=4721040)
     atlas.add_argument("--seed", type=nonnegative, default=20261229)
     atlas.add_argument("--workers", type=positive, default=os.process_cpu_count() or 1)
@@ -240,7 +243,7 @@ def main(argv=None):
             options = vars(args).copy()
             del options["command"]
             manifest = generate_atlases(options.pop("atlas_root"), options.pop("dataset_root"), **options)
-            print(json.dumps({key: manifest[key] for key in ("cells", "labels", "appearance_weights", "reference", "requested", "actual")}, indent=2))
+            print(json.dumps({key: manifest[key] for key in ("cells", "labels", "appearance_weights", "extraction_augmentation", "reference", "requested", "actual")}, indent=2))
             return
         if hasattr(args, "family"):
             from .dedicated import dispatch
