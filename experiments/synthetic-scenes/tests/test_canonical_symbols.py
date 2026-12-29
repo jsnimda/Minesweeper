@@ -248,7 +248,7 @@ def test_asterisk_ignores_graphical_transforms(fit):
 
     options = dict(style="windows7", cell_size=16, mine_design="asterisk", font_scale=.4)
     if fit:
-        options.update(legibility_capture_scale=(.5, .5), minimum_glyph_height=8., min_flag_size=(3, 5), min_mine_size=(5, 5))
+        options.update(legibility_capture_scale=(.5, .5), legibility_pitch_scale=(.5, .5), minimum_glyph_height=5., min_flag_size=(3, 5), min_mine_size=(5, 5))
     states = [[11, 12, 13, 15]]
     image, meta = render_visual_board(states, **options)
     moved, _ = render_visual_board(states, **options, mine_scale=.6, mine_rotation=15., mine_flip=True,
@@ -260,8 +260,8 @@ def test_asterisk_ignores_graphical_transforms(fit):
         multiplier = records["font"]["multiplier"]
         assert multiplier > 1
         explicit, _ = render_visual_board(states, style="windows7", cell_size=16,
-                                          mine_design="asterisk", font_scale=.4*multiplier,
-                                          legibility_capture_scale=(.5, .5))
+                                          mine_design="asterisk", font_scale=.4*multiplier, min_flag_size=(3, 5),
+                                          legibility_capture_scale=(.5, .5), legibility_pitch_scale=(.5, .5))
         assert image.tobytes() == explicit.tobytes()
 
 

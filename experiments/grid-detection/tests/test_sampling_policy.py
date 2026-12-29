@@ -59,7 +59,7 @@ def test_desktop_precheck_receives_unchanged_requested_games(monkeypatch, font_f
     fitted = deepcopy(scene)
     for window in fitted['windows']:
         if window['type'] == 'minesweeper':
-            for key in ('legibility_capture_scale', 'minimum_glyph_height', 'min_flag_size', 'min_mine_size'):
+            for key in ('legibility_capture_scale', 'legibility_pitch_scale', 'minimum_glyph_height', 'min_flag_size', 'min_mine_size'):
                 window['content']['appearance'].pop(key, None)
     assert calls[0][0] == [(i, w['content']) for i, w in enumerate(fitted['windows']) if w['type'] == 'minesweeper']
     assert calls[0][-1] == scene['screen']['scale']
@@ -120,5 +120,7 @@ def test_legibility_uses_prepared_capture_scale(monkeypatch, font_faces, augment
                                  prepared=prepared, capture_enabled=augment)
     assert metadata['games'][0]['min_flag_size'] == (3, 5)
     assert scene['windows'][0]['content']['appearance']['legibility_capture_scale'] == list(prepared['scene'].actual_scale)
+    appearance = scene['windows'][0]['content']['appearance']
+    assert appearance.get('legibility_pitch_scale', [1., 1.]) == [1., 1.]
     if not augment:
         assert prepared['scene'].actual_scale == (1., 1.)

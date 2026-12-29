@@ -1,4 +1,4 @@
-"""Opt-in minimum content dimensions for a native grid and its final capture.
+"""Opt-in minimum content dimensions for a native grid and its target pitch.
 
 Bounds are geometric estimates, not raster legibility guarantees. The sampled
 appearance remains unchanged; only an additional uniform enlargement is used.
@@ -16,12 +16,17 @@ def validate_capture_scale(scale):
     return tuple(scale)
 
 
-def _record(multiplier, sampled_scale, original, native, final, target, safe):
+def _minimum_stage(dimensions, pitch_scale):
+    return [v * min(1., factor) for v, factor in zip(dimensions, pitch_scale, strict=True)]
+
+
+def _record(multiplier, sampled_scale, original, capture_scale, pitch_scale, safe):
+    native = [v * multiplier for v in original]
     return {'multiplier': multiplier, 'sampled_scale': sampled_scale,
             'original_dimensions': list(original),
-            'effective_scale': sampled_scale * multiplier, 'native_dimensions': list(native),
-            'final_dimensions': list(final), 'minimum_dimensions': list(target),
-            'minimum_met': all(a + 1e-7 >= t for a, t in zip(native, target)),
+            'effective_scale': sampled_scale * multiplier, 'native_dimensions': native,
+            'minimum_stage_dimensions': _minimum_stage(native, pitch_scale),
+            'final_dimensions': [v * s for v, s in zip(native, capture_scale, strict=True)],
             'within_safe_extent': safe}
 
 
@@ -60,7 +65,7 @@ def normalized_glyph_bounds(family, bold, glyphs=FONT_GLYPHS):
 
 
 def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, minimum_glyph_height, elevation, capture_scale=(1., 1.),
-             outline_bounds=None):
+             outline_bounds=None, pitch_scale=None):
     """Use linear outline dimensions for size and actual centering for safety.
 
     Microsoft elevation reduces the
@@ -79,7 +84,9 @@ def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, minimum_glyph_height,
         raise ValueError("minimum_glyph_height must be positive and finite")
     native_height = min(heights) * elevation
     offset = (dx * size, dy * size)
-    required = max(1., minimum_glyph_height / native_height) if native_height > 0 else 1.
+    pitch_scale = (1., 1.) if pitch_scale is None else pitch_scale
+    effective_height = native_height * min(1., pitch_scale[1])
+    required = max(1., minimum_glyph_height / effective_height) if effective_height > 0 else 1.
     # Each outline is centered on the displaced cell center before elevation.
     half_extents = max(widths) / 2, max(heights) / 2
     safe = _safe(size, half_extents, offset)
@@ -87,16 +94,10 @@ def fit_font(font_factory, *, size, scale, sx, sy, dx, dy, minimum_glyph_height,
     multiplier = min(required, cap, 4.) if safe else 1.
     font = font_factory(em * multiplier)
     original = (min(widths), native_height)
-    native = tuple(value * multiplier for value in original)
-    return font, {
-        'multiplier': multiplier, 'sampled_scale': scale, 'effective_scale': scale * multiplier,
-        'original_dimensions': list(original),
-        'native_dimensions': list(native),
-        'final_dimensions': [v * s for v, s in zip(native, capture_scale, strict=True)],
-        'minimum_glyph_height': minimum_glyph_height,
-        'minimum_met': native[1] + 1e-7 >= minimum_glyph_height,
-        'within_safe_extent': safe,
-    }
+    record = _record(multiplier, scale, original, capture_scale, pitch_scale, safe)
+    record['minimum_glyph_height'] = minimum_glyph_height
+    record['minimum_met'] = record['minimum_stage_dimensions'][1] + 1e-7 >= minimum_glyph_height
+    return font, record
 
 
 def _symbol_bounds(kind, design, base=None):
@@ -121,11 +122,11 @@ def _symbol_bounds(kind, design, base=None):
     }[design]
 
 
-def fit_symbol(kind, options, *, size, pitch, capture_scale, elevation, minimum=None):
+def fit_symbol(kind, options, *, size, pitch, capture_scale, elevation, minimum=None, pitch_scale=None):
     """Uniformly enlarge a symbol, retaining rotation, stretch and displacement.
 
-    Estimate dimensions in the symbol's intrinsic axes. Use the smaller capture
-    and elevation factor for both axes so rotation cannot inflate the estimate.
+    Intrinsic axes can rotate relative to the image. Use the smaller scale
+    for both dimensions at each measurement, including elevation.
     A rotated enclosing box gives a conservative containment limit.
     """
     x0, y0, x1, y1 = _symbol_bounds(kind, options['design'], options.get('base'))
@@ -137,8 +138,14 @@ def fit_symbol(kind, options, *, size, pitch, capture_scale, elevation, minimum=
     half = tuple(max(abs(p[i]) for p in corners) for i in (0, 1))
     offset = (options['dx'] * pitch, options['dy'] * pitch)
     native = ((x1-x0)*size*abs(sx)*elevation, (y1-y0)*size*abs(sy)*elevation)
-    final = tuple(v * min(capture_scale) for v in native)
+    pitch_scale = (1., 1.) if pitch_scale is None else pitch_scale
+    pitch_scale = (min(pitch_scale),) * 2
+    capture_scale = (min(capture_scale),) * 2
     target = minimum if minimum is not None else (EXTENDED_MIN_FLAG_SIZE if kind == 'flag' else EXTENDED_MIN_MINE_SIZE)
-    multiplier = min(_required(native, target), _safe_multiplier(size, half, offset))
-    return _record(multiplier, options['scale'], native, tuple(v*multiplier for v in native), tuple(v*multiplier for v in final),
-                   target, _safe(size, tuple(v*multiplier for v in half), offset))
+    required = _required(_minimum_stage(native, pitch_scale), target)
+    multiplier = min(required, _safe_multiplier(size, half, offset))
+    safe = _safe(size, tuple(v * multiplier for v in half), offset)
+    record = _record(multiplier, options['scale'], native, capture_scale, pitch_scale, safe)
+    record['minimum_dimensions'] = list(target)
+    record['minimum_met'] = all(a + 1e-7 >= t for a, t in zip(record['minimum_stage_dimensions'], target))
+    return record

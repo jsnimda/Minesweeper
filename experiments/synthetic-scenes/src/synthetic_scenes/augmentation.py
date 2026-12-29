@@ -90,6 +90,25 @@ def augment_scene(image, metadata, *, resize_factor=1., blur=0., brightness=1., 
     sx, sy = capture_scale((w, h), size)
     meta = dict(metadata)
     meta['boards'] = [transform_board(b, sx=sx, sy=sy) for b in metadata['boards']]
+    # A render may already include a predicted capture scale. Start from native
+    # dimensions on the first capture, then compose subsequent image resizes.
+    total_x, total_y = sx, sy
+    for previous in metadata.get('augmentations', ()):
+        old_x, old_y = previous['actual_scale']
+        total_x *= old_x
+        total_y *= old_y
+    for board in meta['boards']:
+        params = board.get('style_parameters', {})
+        records = params.get('symbol_legibility')
+        if not records:
+            continue
+        updated = dict(records)
+        for kind, record in records.items():
+            if 'minimum_stage_dimensions' in record:
+                width, height = record['native_dimensions']
+                scale_x, scale_y = (total_x, total_y) if kind == 'font' else (min(total_x, total_y),) * 2
+                updated[kind] = dict(record, final_dimensions=[width * scale_x, height * scale_y])
+        board['style_parameters'] = dict(params, symbol_legibility=updated)
     meta['size'] = size
     meta['augmentations'] = list(metadata.get('augmentations', ()))
     meta['augmentations'].append({'resize_factor': resize_factor, 'actual_scale': (sx,sy),

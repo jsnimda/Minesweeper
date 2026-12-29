@@ -51,6 +51,7 @@ def record_v5():
             "base_cell_size": 18, "cell_width": 18, "cell_height": 18, "zoom": 1.,
             "symbol_legibility": {"font": {"minimum_glyph_height": 5., "sampled_scale": .72,
                 "effective_scale": .72, "multiplier": 1., "original_dimensions": [6., 9.], "native_dimensions": [6., 9.],
+                "minimum_stage_dimensions": [6., 9.],
                 "final_dimensions": [6. * 187 / 180, 9. * 187 / 180], "minimum_met": True, "within_safe_extent": True}},
             "font_family": "Arial", "font_scale": .72, "bold": True,
             "mine_variant": "classic", "digit_palette": ["#012345"] * 8,
@@ -78,6 +79,7 @@ def record_v5():
     for name in ("fitted_scene", "resolved_scene"):
         provenance[name] = deepcopy(provenance[name])
         provenance[name]["windows"][0]["content"]["appearance"]["legibility_capture_scale"] = [factor, factor]
+        provenance[name]["windows"][0]["content"]["appearance"]["legibility_pitch_scale"] = [factor, factor]
     annotation = build_annotation(SimpleNamespace(size=(187, 187)), {"boards": [board]}, provenance,
                                   split="train", sample_id="000000", config_sha256=digest, attempt=0)
     return json.loads(json.dumps(manifest)), json.loads(json.dumps(annotation))
@@ -152,6 +154,7 @@ def completed_dataset(tmp_path, records):
     for name in ("fitted_scene", "resolved_scene"):
         provenance[name] = deepcopy(provenance[name])
         provenance[name]["windows"][0]["content"]["appearance"]["legibility_capture_scale"] = [x_scale, y_scale]
+        provenance[name]["windows"][0]["content"]["appearance"]["legibility_pitch_scale"] = [x_scale, y_scale]
     second = build_annotation(SimpleNamespace(size=(width, height)), {"boards": [board]}, provenance,
                               split="train", sample_id="000001", config_sha256=digest, attempt=0)
 

@@ -220,7 +220,8 @@ def test_legibility_metadata_checked_without_rendering(record_v5):
     params['symbol_legibility'] = {
         kind: dict(multiplier=1., sampled_scale=params.get(f'{kind}_scale', 1.),
                    effective_scale=params.get(f'{kind}_scale', 1.),
-                   original_dimensions=[6., 6.], native_dimensions=[6., 6.], final_dimensions=[6.*s for s in scale],
+                   original_dimensions=[6., 6.], native_dimensions=[6., 6.], minimum_stage_dimensions=[6., 6.],
+                   final_dimensions=[6.*s for s in scale],
                    minimum_dimensions=[3., 5.] if kind != 'mine' else [5., 5.],
                    minimum_met=True, within_safe_extent=True)
         for kind in ('font', 'flag', 'mine')}
@@ -228,7 +229,7 @@ def test_legibility_metadata_checked_without_rendering(record_v5):
     del font['minimum_dimensions']
     font.update(minimum_glyph_height=5., sampled_scale=.72, effective_scale=.72)
     validate_annotation(annotation, manifest=manifest)
-    for key, value in [('original_dimensions', [5., 6.]), ('minimum_met', False), ('effective_scale', 2.), ('final_dimensions', [1., 1.]), ('multiplier', .5)]:
+    for key, value in [('minimum_stage_dimensions', [5., 6.]), ('original_dimensions', [5., 6.]), ('minimum_met', False), ('effective_scale', 2.), ('final_dimensions', [1., 1.]), ('multiplier', .5)]:
         bad = deepcopy(annotation)
         bad['source']['rendering']['style_parameters']['symbol_legibility']['font'][key] = value
         with pytest.raises(ValueError):
@@ -313,7 +314,9 @@ def _historical_legibility(annotation):
     sampled['symbol_legibility_enabled'] = False
     for name in ('fitted_scene', 'resolved_scene'):
         del provenance[name]['windows'][0]['content']['appearance']['legibility_capture_scale']
+        del provenance[name]['windows'][0]['content']['appearance']['legibility_pitch_scale']
     font = annotation['source']['rendering']['style_parameters']['symbol_legibility']['font']
+    del font['minimum_stage_dimensions']
     font['final_dimensions'] = font.pop('original_dimensions')
 
 
@@ -421,3 +424,21 @@ def test_historical_pillow_capture_metadata(record_v5, single):
     snapshot = deepcopy((manifest, annotation))
     validate_annotation(annotation, manifest=manifest)
     assert (manifest, annotation) == snapshot
+
+
+def test_v11_native_diagnostics_remain_readable(record_v5):
+    manifest, annotation = record_v5
+    manifest['provenance']['generator_revision'] = 'cell-recognition-board-export-v11'
+    font = annotation['source']['rendering']['style_parameters']['symbol_legibility']['font']
+    del font['minimum_stage_dimensions']
+    for name in ('fitted_scene', 'resolved_scene'):
+        del annotation['provenance'][name]['windows'][0]['content']['appearance']['legibility_pitch_scale']
+    validate_annotation(annotation, manifest=manifest)
+    manifest['provenance']['generator_revision'] = 'cell-recognition-board-export-v12'
+    with pytest.raises(ValueError, match='legibility pitch scale'):
+        validate_annotation(annotation, manifest=manifest)
+    for name in ('fitted_scene', 'resolved_scene'):
+        appearance = annotation['provenance'][name]['windows'][0]['content']['appearance']
+        appearance['legibility_pitch_scale'] = appearance['legibility_capture_scale']
+    with pytest.raises(ValueError, match='minimum_stage_dimensions'):
+        validate_annotation(annotation, manifest=manifest)

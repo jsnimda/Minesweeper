@@ -133,11 +133,11 @@ def _elevated_cell(canvas, x, y, size, ratio, opened):
 
 
 def _fit_board_font(font_family, bold, size, font_scale, font_sx, font_sy, font_dx, font_dy,
-                    minimum_glyph_height, elevation, capture_scale):
+                    minimum_glyph_height, elevation, capture_scale, pitch_scale=None):
     from .legibility import fit_font, normalized_glyph_bounds
     return fit_font(lambda pixels: font_for(font_family, pixels, bold),
                     size=size, scale=font_scale, sx=font_sx, sy=font_sy,
-                    dx=font_dx, dy=font_dy, capture_scale=capture_scale, elevation=elevation,
+                    dx=font_dx, dy=font_dy, capture_scale=capture_scale, pitch_scale=pitch_scale, elevation=elevation,
                     minimum_glyph_height=minimum_glyph_height,
                     outline_bounds=normalized_glyph_bounds(font_family, bold))
 
@@ -165,6 +165,7 @@ def render_board(
     zoom=defaults.ZOOM,
     minimum_glyph_height=None,
     legibility_capture_scale=None,
+    legibility_pitch_scale=None,
     min_flag_size=None,
     min_mine_size=None,
     font_family=None,
@@ -399,11 +400,13 @@ def render_board(
         from .legibility import fit_symbol, validate_capture_scale
         capture_scale = (validate_capture_scale(legibility_capture_scale)
                          if legibility_capture_scale is not None else (1., 1.))
+        pitch_scale = (validate_capture_scale(legibility_pitch_scale)
+                       if legibility_pitch_scale is not None else (1., 1.))
         elevation = 1 - microsoft_elevation_ratio if style == 'microsoft' and microsoft_elevation else 1.
     if minimum_glyph_height is not None:
         font, font_record = _fit_board_font(
             font_family, bold, size, font_scale, font_sx, font_sy, font_dx, font_dy,
-            minimum_glyph_height, elevation, capture_scale)
+            minimum_glyph_height, elevation, capture_scale, pitch_scale)
         legibility['font'] = font_record
     if min_flag_size is not None or min_mine_size is not None:
         for kind in ('flag', 'mine'):
@@ -414,7 +417,7 @@ def render_board(
             if minimum is None:
                 continue
             record = fit_symbol(kind, options, size=size, pitch=pitch, minimum=minimum,
-                                capture_scale=capture_scale, elevation=elevation)
+                                capture_scale=capture_scale, pitch_scale=pitch_scale, elevation=elevation)
             options['scale'] *= record['multiplier']
             legibility[kind] = record
         # Enlarged symbols must use the same two-pass order as explicit transforms.

@@ -120,6 +120,8 @@ class GameAppearance(SceneModel):
     min_mine_size: tuple[Annotated[StrictInt, Field(gt=0)], Annotated[StrictInt, Field(gt=0)]] | None = None
     legibility_capture_scale: tuple[Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)],
                                    Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)]] | None = None
+    legibility_pitch_scale: tuple[Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)],
+                                   Annotated[StrictFloat, Field(gt=0, allow_inf_nan=False)]] | None = None
     font_family: StrictStr | None = None
     font_scale: Annotated[StrictFloat, Field(ge=.3, le=.9)] | None = None
     bold: StrictBool | None = None

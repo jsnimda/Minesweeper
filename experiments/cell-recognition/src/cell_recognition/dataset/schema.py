@@ -69,8 +69,10 @@ PREVIOUS_GENERATOR_REVISION = "cell-recognition-board-export-v7"
 SNAPSHOT_GENERATOR_REVISION = "cell-recognition-board-export-v8"
 LEGACY_GENERATOR_REVISION = "cell-recognition-board-export-v9"
 ACTIVATION_GENERATOR_REVISION = "cell-recognition-board-export-v10"
-GENERATOR_REVISION = "cell-recognition-board-export-v11"
-MARKER_REVISIONS = (GENERATOR_REVISION, ACTIVATION_GENERATOR_REVISION)
+NATIVE_GENERATOR_REVISION = "cell-recognition-board-export-v11"
+GENERATOR_REVISION = "cell-recognition-board-export-v12"
+DETERMINISTIC_REVISIONS = (GENERATOR_REVISION, NATIVE_GENERATOR_REVISION)
+MARKER_REVISIONS = (*DETERMINISTIC_REVISIONS, ACTIVATION_GENERATOR_REVISION)
 RESOLUTION_REVISIONS = (*MARKER_REVISIONS, LEGACY_GENERATOR_REVISION)
 EVALUATION_POLICY = "synthetic_board_identity"
 INCOMPLETE_MARKER = "_INCOMPLETE"
@@ -173,6 +175,10 @@ def validate_manifest(manifest: dict) -> "SavedGenerationConfig":
         raise ValueError("environment must describe the generation environment")
 
     config = SavedGenerationConfig(manifest["generation_config"])
+    # v11 and v12 share the sampling envelope. Only the manifest identifies
+    # which fitting semantics were used to produce the saved measurements.
+    if config.generator_revision == GENERATOR_REVISION and provenance["generator_revision"] == NATIVE_GENERATOR_REVISION:
+        config.generator_revision = NATIVE_GENERATOR_REVISION
     if config.generator_revision != provenance["generator_revision"]:
         raise ValueError("Generation policy disagrees with generator revision")
     if manifest["config_sha256"] != config_fingerprint(config):
@@ -783,7 +789,7 @@ def _validate_provenance(annotation, states, final_pitch, config):
     saved = config.to_dict() if config is not None else None
     sampled = p['sampling']['games'][0]
     policy = saved['sampling'].get('legibility', {}) if saved is not None else sampled
-    deterministic = (config.generator_revision == GENERATOR_REVISION if config is not None
+    deterministic = (config.generator_revision in DETERMINISTIC_REVISIONS if config is not None
                      else 'min_flag_size' in sampled and 'symbol_legibility_enabled' not in sampled)
     glyph_height = fitted_appearance.get('minimum_glyph_height')
     if deterministic:
@@ -832,6 +838,14 @@ def _validate_provenance(annotation, states, final_pitch, config):
                 or any(not _close(a, b) for a, b in zip(correction, capture['actual_scale'], strict=True))):
             raise ValueError('legibility scale disagrees with capture')
         comparable['windows'][0]['content']['appearance']['legibility_capture_scale'] = correction
+        explicit_pitch = (config.generator_revision == GENERATOR_REVISION if config is not None
+                          else 'legibility_pitch_scale' in fitted_appearance)
+        if explicit_pitch:
+            pitch_scale = fitted_appearance.get('legibility_pitch_scale')
+            if (not isinstance(pitch_scale, (tuple, list)) or len(pitch_scale) != 2
+                    or any(not _close(a, b) for a, b in zip(pitch_scale, correction, strict=True))):
+                raise ValueError('legibility pitch scale disagrees with capture')
+            comparable['windows'][0]['content']['appearance']['legibility_pitch_scale'] = pitch_scale
     minima = {}
     # Older annotations predate the per-board size fields.
     has_sizes = any(key in sampled or key in fitted_appearance for key in ("min_flag_size", "min_mine_size"))
@@ -855,7 +869,8 @@ def _validate_provenance(annotation, states, final_pitch, config):
         diagnostic_scale = capture['actual_scale'] if correction is not None else (1., 1.)
         _validate_symbol_legibility(legibility, diagnostic_scale, params, glyph_height,
                                     correction is not None, 'minimum_glyph_height' in sampled, minima,
-                                    deterministic=deterministic)
+                                    deterministic=deterministic,
+                                    minimum_stage=config.generator_revision == GENERATOR_REVISION if config else None)
     elif legibility is not None:
         raise ValueError('unrequested symbol legibility')
     if comparable != fitted or game['appearance']['cell_size'] > before['appearance']['cell_size']:
@@ -959,7 +974,7 @@ def _validate_provenance(annotation, states, final_pitch, config):
             raise ValueError('Requested pitch outside enabled bands')
         if not native <= params['cell_size'] <= cap:
             raise ValueError('Native cell size outside policy')
-        if glyph_height is not None and not legibility['font']['minimum_met']:
+        if glyph_height is not None and legibility['font']['native_dimensions'][1] + 1e-7 < glyph_height:
             raise ValueError('Native glyph height below policy')
     for size in (padded, (width, height)):
         _size_budget(size, data['standalone_source_budget'])
@@ -995,7 +1010,7 @@ def _validate_provenance(annotation, states, final_pitch, config):
     _matches_policy(p, source, policy, game, before)
 
 
-def _validate_symbol_legibility(record, capture_scale, params, height, symbols, native_policy, minima=None, *, deterministic=False):
+def _validate_symbol_legibility(record, capture_scale, params, height, symbols, native_policy, minima=None, *, deterministic=False, minimum_stage=None):
     # Historical records used a joint native/capture width and height target.
     targets = {}
     if height is not None:
@@ -1013,11 +1028,15 @@ def _validate_symbol_legibility(record, capture_scale, params, height, symbols, 
         if params.get('mine_design') != 'asterisk':
             targets['mine'] = (minima or {}).get('mine', (5., 5.))
     _fields(record, ' '.join(targets), 'symbol_legibility')
+    if minimum_stage is None:
+        minimum_stage = deterministic and any('minimum_stage_dimensions' in item for item in record.values())
     for kind, target in targets.items():
         item = record[kind]
         minimum_field = 'minimum_glyph_height' if target is None else 'minimum_dimensions'
         if deterministic:
             minimum_field += ' original_dimensions'
+        if minimum_stage:
+            minimum_field += ' minimum_stage_dimensions'
         _fields(item, 'multiplier sampled_scale effective_scale native_dimensions final_dimensions '
                 'minimum_met within_safe_extent ' + minimum_field, 'symbol legibility record')
         _range(item['multiplier'], (1., math.inf), 'symbol multiplier')
@@ -1041,19 +1060,31 @@ def _validate_symbol_legibility(record, capture_scale, params, height, symbols, 
                 if not _close(value * item['multiplier'], resolved):
                     raise ValueError('original dimensions disagree with multiplier')
         scales = capture_scale if kind == 'font' else (min(capture_scale),) * 2
+        measured = native
+        if minimum_stage:
+            measured = item['minimum_stage_dimensions']
+            if not isinstance(measured, (list, tuple)) or len(measured) != 2:
+                raise ValueError('invalid minimum-stage dimensions')
+            for value, resolved, factor in zip(measured, native, scales, strict=True):
+                _range(value, (0., math.inf), 'minimum-stage dimension')
+                if not _close(value, resolved * min(1., factor)):
+                    raise ValueError('minimum-stage dimensions disagree with pitch')
         if any(
                 not _close(a * scale, b) for a, scale, b in zip(native, scales, final, strict=True)):
             raise ValueError('symbol dimensions disagree with capture or minimum')
         if target is None:
             if not _close(item['minimum_glyph_height'], height) or item['multiplier'] > 4:
                 raise ValueError('invalid native glyph requirement')
-            met = native[1] + 1e-7 >= height
+            met = measured[1] + 1e-7 >= height
         else:
             if tuple(item['minimum_dimensions']) != target:
                 raise ValueError('incorrect symbol minimum')
-            measured = native if deterministic or minima else [min(a, b) for a, b in zip(native, final, strict=True)]
+            if not deterministic and not minima:
+                measured = [min(a, b) for a, b in zip(native, final, strict=True)]
             met = all(a + 1e-7 >= minimum for a, minimum in zip(measured, target, strict=True))
         if deterministic and item['multiplier'] > 1:
+            if minimum_stage:
+                original = [v * min(1., factor) for v, factor in zip(original, scales, strict=True)]
             already_met = (original[1] >= height if target is None else
                            all(a >= b for a, b in zip(original, target, strict=True)))
             if already_met:

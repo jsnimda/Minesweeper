@@ -50,7 +50,11 @@ def _rewrite_resolution(root, sample_id, *, body, requested):
     provenance['capture_transform'].update(resize_factor=factor, actual_scale=scales)
     for key in ('fitted_scene', 'resolved_scene'):
         provenance[key]['windows'][0]['content']['appearance']['legibility_capture_scale'] = scales
+        provenance[key]['windows'][0]['content']['appearance']['legibility_pitch_scale'] = scales
     font = params['symbol_legibility']['font']
+    font['minimum_stage_dimensions'] = [value * min(1., scale)
+                                        for value, scale in zip(font['native_dimensions'], scales, strict=True)]
+    font['minimum_met'] = font['minimum_stage_dimensions'][1] >= font['minimum_glyph_height']
     font['final_dimensions'] = [value * scale for value, scale in zip(font['native_dimensions'], scales, strict=True)]
     provenance['pitch_sampling'].update(requested_pitch=requested)
     provenance['final_pitch'] = [pitch * scale for scale in scales]

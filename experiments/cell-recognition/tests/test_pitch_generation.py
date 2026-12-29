@@ -70,6 +70,7 @@ def test_schema_preserves_odd_gap_full_edges(record_v5):
     p['sampling']['games'][0]['board']['cell_size'] = 19
     for key in ('fitted_scene', 'resolved_scene'):
         p[key]['windows'][0]['content']['appearance']['legibility_capture_scale'] = [factor, factor]
+        p[key]['windows'][0]['content']['appearance']['legibility_pitch_scale'] = [factor, factor]
     p['capture_transform'].update(resize_factor=factor, actual_scale=[factor, factor])
     p['sampling']['capture']['resize_factor'] = factor
     p['pitch_sampling']['requested_pitch'] = 20*factor

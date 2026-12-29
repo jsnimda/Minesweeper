@@ -160,8 +160,17 @@ def test_real_gapped_render_uses_full_lattice(monkeypatch, style, target):
                                   config_sha256=config_fingerprint(config), attempt=0)
     validate_annotation(annotation)
     assert annotation['source']['rendering']['style_parameters']['gap'] > 0
-    assert set(annotation['source']['rendering']['style_parameters']['symbol_legibility']) == {'font', 'flag', 'mine'}
+    params = annotation['source']['rendering']['style_parameters']
+    assert set(params['symbol_legibility']) == {'font', 'flag', 'mine'}
+    scales = provenance['capture_transform']['actual_scale']
+    assert scales == pytest.approx([extent / (9 * params['pitch_x'] + params['gap'] % 2)
+                                    for extent in image.size])
+    for kind, record in params['symbol_legibility'].items():
+        factors = scales if kind == 'font' else (min(scales),) * 2
+        assert record['minimum_stage_dimensions'] == pytest.approx([
+            v * min(1., s) for v, s in zip(record['native_dimensions'], factors, strict=True)])
     assert provenance['fitted_scene']['windows'][0]['content']['appearance']['legibility_capture_scale'] == pytest.approx(provenance['capture_transform']['actual_scale'])
+    assert provenance['fitted_scene']['windows'][0]['content']['appearance']['legibility_pitch_scale'] == list(scales)
     assert 'legibility_capture_scale' not in provenance['requested_scene']['windows'][0]['content']['appearance']
     width, height = source_input_size(annotation['source'])
     assert width == height and 8 <= width <= 32
@@ -264,7 +273,9 @@ def test_minima_use_actual_capture_scale(monkeypatch, enabled):
     _, _, provenance = source.generate_source(split='val', index=5, attempt=2, config=config)
     assert provenance['sampling']['games'][0]['min_flag_size'] == ((3, 5) if enabled else None)
     appearance = provenance['fitted_scene']['windows'][0]['content']['appearance']
-    assert appearance.get('legibility_capture_scale') == (list(provenance['capture_transform']['actual_scale']) if enabled else None)
+    expected_scale = list(provenance['capture_transform']['actual_scale']) if enabled else None
+    assert appearance.get('legibility_capture_scale') == expected_scale
+    assert appearance.get('legibility_pitch_scale') == expected_scale
 
 
 def test_source_preserves_active_request_when_renderer_wins(monkeypatch):
@@ -294,6 +305,8 @@ def test_native_and_historical_symbol_diagnostics():
     records = params["symbol_legibility"]
     for record in records.values():
         del record["original_dimensions"]
+        del record["minimum_stage_dimensions"]
+        record["minimum_met"] = True
     args = (records, (.25, .5), params, None, True, True)
     minima = {"flag": (3, 5), "mine": (5, 5)}
     _validate_symbol_legibility(*args, minima)

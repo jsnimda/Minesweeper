@@ -146,7 +146,7 @@ def generate_source(*, split, index, attempt, config, target_state=None, target_
 
     def render_native(scales):
         nonlocal resolved, native_board, native_annotations
-        apply_scene_legibility(request, sampled['metadata'], scales)
+        apply_scene_legibility(request, sampled['metadata'], scales, pitch_scale=scales)
         if random_mode:
             result, rendered = render_visual_board(cells, **appearance)
             rendered.update(board_id='board-' + identity, game_state_id='state-' + identity,

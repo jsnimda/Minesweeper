@@ -202,3 +202,22 @@ def test_extreme_zoom_cannot_overflow_desktop_planning():
     request = scene('desktop', zoom=1e308)
     with pytest.raises(PlacementError):
         render_scene(request)
+
+
+@pytest.mark.usefixtures("prepared_fonts")
+def test_desktop_legibility_measures_rounded_native_cell():
+    from synthetic_scenes.minesweeper.renderer import render_visual_board
+    from synthetic_scenes.sampling.legibility import apply_board_legibility
+
+    request = scene("desktop", "microsoft", zoom=1.25, cell=18)
+    request["screen"]["scale"] = 1.5
+    appearance = request["windows"][0]["content"]["appearance"]
+    apply_board_legibility(appearance, dict(minimum_glyph_height=8., min_flag_size=(5, 7),
+                                            min_mine_size=(7, 7)), (.5, .5))
+    _, _, annotations = render_scene(request, details=("scene",))
+    params = annotations["boards"][0]["style_parameters"]
+    assert params["cell_size"] == 34
+    _, reference = render_visual_board([[1, 10, 11]], **dict(appearance, cell_size=34, zoom=1.))
+    assert params["symbol_legibility"] == reference["style_parameters"]["symbol_legibility"]
+    for record in params["symbol_legibility"].values():
+        assert record["minimum_stage_dimensions"] == record["native_dimensions"]

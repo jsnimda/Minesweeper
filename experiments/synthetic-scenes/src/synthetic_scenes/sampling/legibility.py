@@ -6,23 +6,27 @@ def sample_legibility(policy):
             "minimum_glyph_height": policy.min_glyph_height}
 
 
-def apply_board_legibility(appearance, sampled, capture_scale):
+def apply_board_legibility(appearance, sampled, capture_scale, *, pitch_scale=None):
+    """Generic capture only affects final dimensions. Pass pitch_scale for lattice resizing."""
     keys = ("minimum_glyph_height", "min_flag_size", "min_mine_size")
     for key in keys:
         if sampled.get(key) is not None:
             appearance[key] = sampled[key]
         elif key in sampled:
             appearance.pop(key, None)
+    appearance.pop("legibility_pitch_scale", None)
     if any(appearance.get(key) is not None for key in keys):
         appearance["legibility_capture_scale"] = list(capture_scale)
+        if pitch_scale is not None:
+            appearance["legibility_pitch_scale"] = list(pitch_scale)
     else:
         appearance.pop("legibility_capture_scale", None)
 
 
-def apply_scene_legibility(scene, metadata, capture_scale):
+def apply_scene_legibility(scene, metadata, capture_scale, *, pitch_scale=None):
     games = [w["content"] for w in scene["windows"] if w["type"] == "minesweeper"]
     for game, sampled in zip(games, metadata["games"], strict=True):
-        apply_board_legibility(game["appearance"], sampled, capture_scale)
+        apply_board_legibility(game["appearance"], sampled, capture_scale, pitch_scale=pitch_scale)
 
 
 def ensure_native_cell_size(game, sampled, *, rng, board_policy=None, display_scale=1.):
